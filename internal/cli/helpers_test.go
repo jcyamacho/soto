@@ -1,0 +1,267 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jcyamacho/soto/internal/cli"
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+// runTests isolates the git program from the configuration of the user.
+func runTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "soto-test")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+
+		return 1
+	}
+	defer os.RemoveAll(dir)
+
+	gitConfig := filepath.Join(dir, "gitconfig")
+	content := "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n"
+
+	if err := os.WriteFile(gitConfig, []byte(content), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+
+		return 1
+	}
+
+	os.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	return m.Run()
+}
+
+// world is a home directory with its own config directory, workspace root,
+// repositories, and remotes.
+type world struct {
+	t    *testing.T
+	home string
+	// root is the workspace root.
+	root string
+	// config is the config directory.
+	config string
+	env    map[string]string
+	pick   func(ctx context.Context, labels []string) (int, error)
+}
+
+type result struct {
+	stdout string
+	stderr string
+	code   int
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	t.Parallel()
+
+	home := t.TempDir()
+
+	return &world{
+		t:      t,
+		home:   home,
+		root:   filepath.Join(home, "soto"),
+		config: filepath.Join(home, ".config", "soto"),
+		env:    map[string]string{},
+	}
+}
+
+// run runs soto with dir as the current directory.
+func (w *world) run(dir string, args ...string) result {
+	w.t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	code := cli.Run(w.t.Context(), cli.Env{
+		Args:   args,
+		Stdin:  strings.NewReader(""),
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Getenv: func(key string) string { return w.env[key] },
+		Dir:    dir,
+		Home:   w.home,
+		Pick:   w.pick,
+	})
+
+	return result{stdout: stdout.String(), stderr: stderr.String(), code: code}
+}
+
+// ok runs soto and fails the test when the exit code is not 0.
+func (w *world) ok(dir string, args ...string) result {
+	w.t.Helper()
+
+	res := w.run(dir, args...)
+	if res.code != 0 {
+		w.t.Fatalf("soto %v: exit code %d\n%s", args, res.code, res.stderr)
+	}
+
+	return res
+}
+
+// fails runs soto and fails the test when the exit code is not code.
+func (w *world) fails(code int, dir string, args ...string) result {
+	w.t.Helper()
+
+	res := w.run(dir, args...)
+	if res.code != code {
+		w.t.Fatalf("soto %v: exit code %d, want %d\nstdout: %s\nstderr: %s", args, res.code, code, res.stdout, res.stderr)
+	}
+
+	return res
+}
+
+// remote creates a bare repository with one commit on main.
+func (w *world) remote(name string) string {
+	w.t.Helper()
+
+	dir := filepath.Join(w.home, "remotes", name+".git")
+	git(w.t, w.home, "init", "--quiet", "--bare", dir)
+	w.push(dir, "main", "README.md")
+
+	return dir
+}
+
+// push adds a commit that creates file to a branch of a remote. A new branch
+// starts from main.
+func (w *world) push(remote, branch, file string) {
+	w.t.Helper()
+
+	clone := filepath.Join(w.t.TempDir(), "clone")
+	git(w.t, w.home, "clone", "--quiet", remote, clone)
+
+	switch {
+	case git(w.t, clone, "symbolic-ref", "--short", "HEAD") == branch:
+	case gitSucceeds(clone, "rev-parse", "--verify", "--quiet", "origin/"+branch):
+		git(w.t, clone, "switch", "--quiet", branch)
+	default:
+		git(w.t, clone, "switch", "--quiet", "--create", branch)
+	}
+
+	commitFile(w.t, clone, file)
+	git(w.t, clone, "push", "--quiet", "origin", branch)
+}
+
+// repo creates a remote and a clone of it at ~/code/<name>.
+func (w *world) repo(name string) string {
+	w.t.Helper()
+
+	return w.clone(w.remote(name), filepath.Join("code", name))
+}
+
+// clone clones a remote to a path below the home directory.
+func (w *world) clone(remote, path string, options ...string) string {
+	w.t.Helper()
+
+	dir := filepath.Join(w.home, path)
+	args := append([]string{"clone", "--quiet"}, options...)
+	git(w.t, w.home, append(args, remote, dir)...)
+
+	return dir
+}
+
+// group registers the repositories and a group project that contains them.
+func (w *world) group(id string, repos ...string) {
+	w.t.Helper()
+
+	args := []string{"project", "add", "--id", id}
+	for _, repo := range repos {
+		w.ok(repo, "project", "add")
+		args = append(args, "--member", filepath.Base(repo))
+	}
+
+	w.ok(w.home, args...)
+}
+
+// workspace returns the path of a workspace directory or of a file in it.
+func (w *world) workspace(elem ...string) string {
+	return filepath.Join(append([]string{w.root}, elem...)...)
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+
+	return strings.TrimSpace(string(out))
+}
+
+func gitSucceeds(dir string, args ...string) bool {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+
+	return cmd.Run() == nil
+}
+
+func hasBranch(dir, branch string) bool {
+	return gitSucceeds(dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+}
+
+// commitFile creates a file in the worktree at dir and commits it.
+func commitFile(t *testing.T, dir, name string) {
+	t.Helper()
+
+	writeFile(t, filepath.Join(dir, name), name+"\n", 0o644)
+	git(t, dir, "add", "--all")
+	git(t, dir, "commit", "--quiet", "--message", "add "+name)
+}
+
+func writeFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(data)
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+
+	return err == nil
+}
+
+func wantContains(t *testing.T, text, part string) {
+	t.Helper()
+
+	if !strings.Contains(text, part) {
+		t.Errorf("got:\n%s\nwant it to contain: %s", text, part)
+	}
+}
+
+func wantEqual[T comparable](t *testing.T, got, want T) {
+	t.Helper()
+
+	if got != want {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

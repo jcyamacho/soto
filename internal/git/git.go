@@ -1,0 +1,396 @@
+// Package git runs the git program for the operations that soto needs.
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// Error reports a git command that failed.
+type Error struct {
+	Args   []string
+	Stderr string
+	Err    error
+}
+
+func (e *Error) Error() string {
+	msg := strings.TrimSpace(e.Stderr)
+	if msg == "" {
+		msg = e.Err.Error()
+	}
+
+	return fmt.Sprintf("git %s: %s", e.Args[0], msg)
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// Repo runs git inside Dir, which is a repository or one of its worktrees.
+type Repo struct {
+	Dir string
+}
+
+// Worktree is one entry of `git worktree list`.
+type Worktree struct {
+	Path string
+	// Branch is the short name of the checked-out branch. It is empty when
+	// HEAD is detached or the repository is bare.
+	Branch   string
+	Bare     bool
+	Prunable bool
+}
+
+// RemoteInfo is what a remote answers about its default branch and about the
+// branches that soto asked for.
+type RemoteInfo struct {
+	// DefaultBranch is empty when the remote has no default branch.
+	DefaultBranch string
+	Branches      map[string]bool
+}
+
+func run(ctx context.Context, dir string, readOnly bool, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+
+	if readOnly {
+		// Without this, a read can take a lock in the repository and collide
+		// with another git command that the user runs.
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return "", &Error{Args: args, Stderr: stderr.String(), Err: err}
+	}
+
+	return strings.TrimRight(stdout.String(), "\n"), nil
+}
+
+func (r Repo) read(ctx context.Context, args ...string) (string, error) {
+	return run(ctx, r.Dir, true, args...)
+}
+
+func (r Repo) write(ctx context.Context, args ...string) (string, error) {
+	return run(ctx, r.Dir, false, args...)
+}
+
+// answer turns the result of a git command that reports "no" with exit code 1
+// into a boolean. Any other failure stays an error.
+func answer(err error) (bool, error) {
+	if err == nil {
+		return true, nil
+	}
+
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+
+	return false, err
+}
+
+// ValidBranchName reports whether name is a valid Git branch name.
+func ValidBranchName(ctx context.Context, name string) bool {
+	out, err := run(ctx, "", true, "check-ref-format", "--branch", name)
+
+	// The command expands references such as "@{-1}". Those are not names.
+	return err == nil && out == name
+}
+
+// CommonDir returns the directory that all worktrees of the repository at dir
+// share.
+func CommonDir(ctx context.Context, dir string) (string, error) {
+	return run(ctx, dir, true, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+// Worktrees lists the worktrees of the repository. The main worktree is first.
+func (r Repo) Worktrees(ctx context.Context) ([]Worktree, error) {
+	out, err := r.read(ctx, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+
+	var worktrees []Worktree
+	var current Worktree
+
+	for field := range strings.SplitSeq(out, "\x00") {
+		if field == "" {
+			if current.Path != "" {
+				worktrees = append(worktrees, current)
+			}
+			current = Worktree{}
+
+			continue
+		}
+
+		key, value, _ := strings.Cut(field, " ")
+		switch key {
+		case "worktree":
+			current.Path = value
+		case "branch":
+			current.Branch = strings.TrimPrefix(value, "refs/heads/")
+		case "bare":
+			current.Bare = true
+		case "prunable":
+			current.Prunable = true
+		}
+	}
+
+	if current.Path != "" {
+		worktrees = append(worktrees, current)
+	}
+
+	return worktrees, nil
+}
+
+// HasRemote reports whether the repository has a remote with that name.
+func (r Repo) HasRemote(ctx context.Context, remote string) (bool, error) {
+	out, err := r.read(ctx, "remote")
+	if err != nil {
+		return false, err
+	}
+
+	return slices.Contains(strings.Split(out, "\n"), remote), nil
+}
+
+// LsRemote asks the remote for its default branch and for which of the given
+// branches it has.
+func (r Repo) LsRemote(ctx context.Context, remote string, branches ...string) (RemoteInfo, error) {
+	args := []string{"ls-remote", "--symref", remote, "HEAD"}
+	for _, branch := range branches {
+		args = append(args, "refs/heads/"+branch)
+	}
+
+	out, err := r.read(ctx, args...)
+	if err != nil {
+		return RemoteInfo{}, err
+	}
+
+	info := RemoteInfo{Branches: map[string]bool{}}
+
+	for line := range strings.SplitSeq(out, "\n") {
+		value, ref, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+
+		if target, isSymref := strings.CutPrefix(value, "ref: refs/heads/"); isSymref {
+			if ref == "HEAD" {
+				info.DefaultBranch = target
+			}
+
+			continue
+		}
+
+		if branch, isBranch := strings.CutPrefix(ref, "refs/heads/"); isBranch {
+			info.Branches[branch] = true
+		}
+	}
+
+	return info, nil
+}
+
+// Fetch fetches the given branches and makes sure that each one has a
+// remote-tracking ref afterwards.
+func (r Repo) Fetch(ctx context.Context, remote string, branches ...string) error {
+	if len(branches) == 0 {
+		return nil
+	}
+
+	if _, err := r.write(ctx, fetchArgs(remote, branches)...); err != nil {
+		return err
+	}
+
+	var missing []string
+	for _, branch := range branches {
+		exists, err := r.RefExists(ctx, RemoteRef(remote, branch))
+		if err != nil {
+			return err
+		}
+
+		if !exists {
+			missing = append(missing, branch)
+		}
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+
+	// A clone made with --single-branch or --depth fetches only its
+	// configured branches, so the fetch above created no ref for the others.
+	for _, branch := range missing {
+		if _, err := r.write(ctx, "remote", "set-branches", "--add", remote, branch); err != nil {
+			return err
+		}
+	}
+
+	_, err := r.write(ctx, fetchArgs(remote, missing)...)
+
+	return err
+}
+
+func fetchArgs(remote string, branches []string) []string {
+	return append([]string{"fetch", "--quiet", remote}, branches...)
+}
+
+// LocalRef returns the full ref name of a local branch.
+func LocalRef(branch string) string { return "refs/heads/" + branch }
+
+// RemoteRef returns the full name of the remote-tracking ref of a branch.
+func RemoteRef(remote, branch string) string {
+	return "refs/remotes/" + remote + "/" + branch
+}
+
+// RefExists reports whether the full ref name exists in the repository.
+func (r Repo) RefExists(ctx context.Context, ref string) (bool, error) {
+	_, err := r.read(ctx, "show-ref", "--verify", "--quiet", ref)
+
+	return answer(err)
+}
+
+// ResolveCommit returns the commit that ref names. The boolean is false when
+// ref does not resolve to a commit.
+func (r Repo) ResolveCommit(ctx context.Context, ref string) (string, bool, error) {
+	out, err := r.read(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	ok, err := answer(err)
+
+	return out, ok, err
+}
+
+// RemoteDefaultBranch returns the default branch that Git recorded locally for
+// the remote. The boolean is false when there is no record.
+func (r Repo) RemoteDefaultBranch(ctx context.Context, remote string) (string, bool) {
+	out, err := r.read(ctx, "symbolic-ref", "--quiet", RemoteRef(remote, "HEAD"))
+	if err != nil {
+		return "", false
+	}
+
+	return strings.CutPrefix(out, RemoteRef(remote, ""))
+}
+
+// CurrentBranch returns the branch that is checked out in Dir. The boolean is
+// false when HEAD is detached.
+func (r Repo) CurrentBranch(ctx context.Context) (string, bool) {
+	out, err := r.read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+
+	return out, err == nil
+}
+
+// AddWorktree adds a worktree at dir for an existing local branch.
+func (r Repo) AddWorktree(ctx context.Context, dir, branch string) error {
+	_, err := r.write(ctx, "worktree", "add", dir, branch)
+
+	return err
+}
+
+// AddTrackingWorktree adds a worktree at dir on a new local branch that tracks
+// the branch with the same name on the remote.
+func (r Repo) AddTrackingWorktree(ctx context.Context, dir, branch, remote string) error {
+	_, err := r.write(ctx, "worktree", "add", "--track", "-b", branch, dir, remote+"/"+branch)
+
+	return err
+}
+
+// AddNewBranchWorktree adds a worktree at dir on a new branch that starts at
+// start and has no upstream.
+func (r Repo) AddNewBranchWorktree(ctx context.Context, dir, branch, start string) error {
+	_, err := r.write(ctx, "worktree", "add", "--no-track", "-b", branch, dir, start)
+
+	return err
+}
+
+// RemoveWorktree removes the worktree at dir. With force, Git also removes a
+// worktree that has changes or untracked files.
+func (r Repo) RemoveWorktree(ctx context.Context, dir string, force bool) error {
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+
+	_, err := r.write(ctx, append(args, dir)...)
+
+	return err
+}
+
+// IsDirty reports whether the worktree at Dir has uncommitted changes or
+// untracked files.
+func (r Repo) IsDirty(ctx context.Context) (bool, error) {
+	out, err := r.read(ctx, "status", "--porcelain")
+
+	return out != "", err
+}
+
+// DeleteBranch deletes a local branch, also when it has unmerged commits.
+func (r Repo) DeleteBranch(ctx context.Context, branch string) error {
+	_, err := r.write(ctx, "branch", "-D", branch)
+
+	return err
+}
+
+// IsAncestor reports whether commit is reachable from tip.
+func (r Repo) IsAncestor(ctx context.Context, commit, tip string) (bool, error) {
+	_, err := r.read(ctx, "merge-base", "--is-ancestor", commit, tip)
+
+	return answer(err)
+}
+
+// Upstream returns the full ref name of the upstream of a local branch. The
+// boolean is false when the branch has no upstream or the upstream is gone.
+func (r Repo) Upstream(ctx context.Context, branch string) (string, bool) {
+	out, err := r.read(ctx, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", branch+"@{upstream}")
+
+	return out, err == nil && out != ""
+}
+
+// MergeAddsNothing reports whether merging branch into base would leave the
+// content of base unchanged. That is the case for a branch whose changes
+// reached base through a squash or a rebase.
+func (r Repo) MergeAddsNothing(ctx context.Context, base, branch string) (bool, error) {
+	out, err := r.read(ctx, "merge-tree", "--write-tree", base, branch)
+
+	// Exit code 1 means that the merge has conflicts.
+	clean, err := answer(err)
+	if err != nil || !clean {
+		return false, err
+	}
+
+	baseTree, err := r.read(ctx, "rev-parse", "--verify", "--end-of-options", base+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+
+	mergedTree, _, _ := strings.Cut(out, "\n")
+
+	return mergedTree == baseTree, nil
+}
+
+// Branches returns the names of the local branches and of the branches that
+// Git knows on the remote.
+func (r Repo) Branches(ctx context.Context, remote string) (local, onRemote []string, err error) {
+	out, err := r.read(ctx, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/"+remote)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for ref := range strings.SplitSeq(out, "\n") {
+		if branch, ok := strings.CutPrefix(ref, LocalRef("")); ok {
+			local = append(local, branch)
+
+			continue
+		}
+
+		if branch, ok := strings.CutPrefix(ref, RemoteRef(remote, "")); ok && branch != "HEAD" {
+			onRemote = append(onRemote, branch)
+		}
+	}
+
+	return local, onRemote, nil
+}
