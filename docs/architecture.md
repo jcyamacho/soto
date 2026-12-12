@@ -1,0 +1,273 @@
+# Architecture
+
+soto is written in Go and is distributed as one binary. It runs the `git`
+program for every Git operation and requires Git 2.38 or later. It supports
+macOS and Linux.
+
+The only inputs of soto are the config directory, the workspace root on disk,
+and what Git reports. soto stores nothing else.
+
+## Packages
+
+```text
+main.go                  starts the command line and handles signals
+internal/
+  cli/                   commands, options, output, exit codes, shell code
+  workspace/             project selection, layout, create, remove, list
+  config/                config directory, settings files, registration
+  git/                   one function for each git command that soto runs
+```
+
+Each package depends only on the packages below it in this list.
+
+### `internal/git`
+
+`git.Repo` runs git in one directory. Each method runs one git command and
+returns a typed result, for example `Worktrees`, `LsRemote`, `Fetch`,
+`AddNewBranchWorktree`, and `MergeAddsNothing`. No other package builds a git
+command line.
+
+A failed command returns a `*git.Error` with the output that git wrote to
+standard error. Commands that answer a question with exit code 1, such as
+`git merge-base --is-ancestor`, return a boolean and no error.
+
+### `internal/config`
+
+`config.Load` finds the config directory and reads `config.toml`.
+`Config.LoadProjects` reads every project directory and returns
+`config.Projects`, sorted by id.
+
+A project with an invalid configuration is part of the result. Its `Err` field
+holds the reason, which names the file and the rule. `Projects.Get` returns
+that error, so a command that needs the project fails, and `soto project list`
+can still show it.
+
+`Config.AddRepository` and `Config.AddGroup` register projects. They create
+the project directory with `os.Mkdir`, which fails when the directory exists.
+An existing project is therefore never overwritten.
+
+### `internal/workspace`
+
+This package holds the behavior of soto:
+
+- `Select` picks the project from the `-p` option or from the current
+  directory.
+- `Dir` and `DirName` compute the workspace layout.
+- `Find` and `List` find workspaces on disk. They compare the directories of
+  the layout with the worktrees that Git reports.
+- `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
+- `PlanRemove` and `RemovePlan.Execute` implement `soto remove`.
+
+### `internal/cli`
+
+This package defines the commands with the cobra library, reads options,
+prints tables and paths, and maps errors to exit codes. It also contains the
+shell functions, the setup script template, and the picker.
+
+`cli.Run` takes everything from its surroundings through one `cli.Env` value:
+the arguments, the output streams, the environment variables, the current
+directory, the home directory, and the picker function. `cli.Main` builds that
+value from the process. Tests build it themselves, so they run commands inside
+the test process without changing global state.
+
+## Check first, then act
+
+`create` and `remove` have two phases, and the code separates them:
+
+1. A `Plan` function runs every check and changes nothing. It returns a plan,
+   or the list of every failed check.
+2. The `Execute` method of the plan makes the changes and writes the report.
+
+The check phase turns most failures into "nothing happened". The execute
+phase does not undo its work when one repository fails. Both commands are
+written so that a second run completes the first one: `create` reports an
+existing worktree as `exists`, and `remove` skips a member worktree that is
+already gone.
+
+The check of `create` contacts the remote, so `PlanCreate` runs the check of
+each member in its own goroutine and collects the results in member order.
+
+## How soto uses Git
+
+soto runs these git commands:
+
+- Validate a branch name: `git check-ref-format --branch <name>`
+- List worktrees: `git worktree list --porcelain -z`
+- Find the common directory:
+  `git rev-parse --path-format=absolute --git-common-dir`
+- Ask the remote: `git ls-remote --symref <remote> HEAD refs/heads/<branch>`
+- Fetch branches: `git fetch --quiet <remote> <branch>...`
+- Read the recorded default branch:
+  `git symbolic-ref refs/remotes/<remote>/HEAD`
+- Add a worktree for a local branch: `git worktree add <dir> <branch>`
+- Add a tracking branch:
+  `git worktree add --track -b <branch> <dir> <remote>/<branch>`
+- Add a new branch: `git worktree add --no-track -b <branch> <dir> <commit>`
+- Detect changes: `git status --porcelain`
+- Remove a worktree: `git worktree remove [--force] <dir>`
+- Test whether a branch is reachable:
+  `git merge-base --is-ancestor <branch> <target>`
+- Test whether a merge adds a change:
+  `git merge-tree --write-tree <base> <branch>`
+- Delete a branch: `git branch -D <branch>`
+
+These details prevent errors that are easy to make:
+
+- **The main worktree.** `git worktree list` lists the main worktree first.
+  soto uses that entry to store the path of a repository project and to reject
+  a linked worktree or a bare repository as a project path.
+- **One request to the remote.** One `git ls-remote --symref` call returns the
+  default branch of the remote and tells whether the branch and the base
+  branch exist there. soto decides from this answer, and not from a
+  remote-tracking ref that can be out of date.
+- **A new branch starts at a commit.** The check step resolves the base ref to
+  a commit, and the create step passes that commit to `git worktree add`. If
+  the start point were a name that exists only on the remote, Git could check
+  out that remote branch and not create the new branch.
+- **Clones that fetch one branch.** A clone made with `--single-branch` or
+  `--depth` fetches only its configured branches, so a fetch of another branch
+  creates no `<remote>/<branch>` ref. When the ref is missing after the fetch,
+  soto runs `git remote set-branches --add <remote> <branch>` and fetches
+  again.
+- **The default branch of the remote.** The local record is the ref
+  `refs/remotes/<remote>/HEAD`, which can be missing or out of date. soto uses
+  it only with `--no-fetch`, when the remote reports no default branch, and in
+  `remove`, which never contacts the remote.
+- **A branch merged by squash.** `git merge-tree --write-tree <base> <branch>`
+  prints the tree that a merge would produce. If that tree equals the tree of
+  `<base>`, the merge would add nothing, so the branch can be deleted. This
+  command is the reason for the Git 2.38 requirement.
+- **soto decides, Git deletes.** soto deletes a branch with `git branch -D`
+  only after its own test passed. The `-d` option of Git cannot be used
+  because it does not recognize a branch that was merged by squash.
+- **Commands that only read.** soto sets `GIT_OPTIONAL_LOCKS=0` for git
+  commands that only read. Without it, a read can take a lock in the
+  repository and collide with another git command that the user runs.
+- **Paths.** Git reports paths with resolved symbolic links. soto resolves
+  symbolic links on both sides before it compares two paths.
+
+## Command line
+
+Exit codes come from one place, `cli.Run`:
+
+- An error that cobra returns before the command function starts is an error
+  of the command line, and gives exit code 2. A command function can also
+  return a usage error explicitly, for example `switch` without a branch and
+  without a terminal.
+- A command that already wrote its report returns a marker error, and `Run`
+  exits with code 1 without another message.
+- Any other error is printed with the prefix `soto:` and gives exit code 1.
+
+The shell integration is plain text. `soto shell init` prints a function for
+the shell, followed by the completion script that cobra generates. The
+completion script calls the hidden `soto __complete` command, which runs the
+same project selection and workspace search as the other commands.
+
+The picker of `soto switch` uses the go-fuzzyfinder library, which draws on
+`/dev/tty`. `cli.Main` provides the picker only when standard input is a
+terminal.
+
+`soto --version` prints the version from the build information of Go. A
+release build can set it with
+`-ldflags "-X github.com/jcyamacho/soto/internal/cli.version=<version>"`.
+
+## Dependencies
+
+| Module                              | Used for                         |
+| ----------------------------------- | -------------------------------- |
+| `github.com/spf13/cobra`            | Commands, options, completions   |
+| `github.com/BurntSushi/toml`        | Reading and writing TOML files   |
+| `github.com/ktr0731/go-fuzzyfinder` | The picker of `soto switch`      |
+| `golang.org/x/term`                 | Detecting a terminal             |
+
+## Tests
+
+```sh
+go test ./...
+```
+
+The tests in `internal/cli` run complete commands against real Git
+repositories in temporary directories, with local bare repositories as
+remotes. Each test builds its own home directory, config directory, and
+workspace root, so the tests run in parallel. The test process points
+`GIT_CONFIG_GLOBAL` to its own file, so the Git configuration of the user does
+not affect the results.
+
+The tests in `internal/config` cover the rules of the settings files.
+
+The picker is tested with a function that replaces the terminal. The drawing
+on a real terminal has no automated test.
+
+## Design decisions
+
+Each decision has its reason and the alternative that was rejected.
+
+- **One concept, the project, with two forms.** The alternative was two
+  concepts, repositories and projects. With one concept there is one set of
+  ids and one set of commands. The setup of a repository is still defined
+  once, because a group lists the ids of repository projects.
+- **A central config directory, with one directory for each project.** A
+  configuration inside a directory that the user must enter cannot start a
+  workspace from another directory. A single config file was rejected because
+  soto would have to rewrite a file that the user also edits.
+- **Automatic registration in `create`.** With a required registration
+  command, the most basic command would fail the first time in every
+  repository. The registered data is the id and the path, so the user decides
+  nothing.
+- **Workspaces under one root, and not next to the repository.** A group
+  project has members in different places, so it has no natural location. One
+  root gives a path that anyone can compute.
+- **No database.** The layout and Git already hold the state. A database could
+  disagree with them after the user runs a git command directly.
+- **Links for the files of a group project.** A copy loses the edits when the
+  workspace is removed. Making the workspace directory a Git repository of its
+  own was also rejected: search tools skip the member directories when the
+  outer repository ignores them, and removing the outer worktree can delete a
+  member worktree.
+- **Each member is resolved separately, and `create` can run again.** The
+  alternative was to require the same state in every member. Real work starts
+  in one repository and grows, so that requirement fails often.
+- **Check first, and no automatic undo.** An undo is code that deletes, and it
+  can fail too. The check step prevents most failures, and a second run
+  repairs the rest.
+- **`remove` decides about branches without a question.** A question does not
+  work for an agent, and a group would ask once for each member.
+- **Setup scripts only from the config directory.** A script in the repository
+  would run code that arrived with a pull.
+- **The `-p` option for the project.** The alternatives were an address such
+  as `project:branch` and two positional arguments. The option is explicit,
+  and a person or an agent can guess it without reading the documentation.
+- **A shell function and a file for the change of directory.** A program
+  cannot change the directory of its parent shell. The file keeps standard
+  output free for the path, so the same command works with and without the
+  function.
+
+## Scope and known limitations
+
+soto does not do these things:
+
+- Merge, rebase, or push branches
+- Clone repositories
+- Nest a group project inside another group project
+- Run a setup script for a group project, or a script stored in a repository
+- Print structured output, such as JSON
+- Use a bare repository as the source repository of a project
+- Run on Windows
+
+Known limitations:
+
+- **Search tools and links.** Some search tools do not follow symbolic links
+  when they search a directory. For example, ripgrep skips them by default. A
+  linked `AGENTS.md` is readable by its path but can be absent from search
+  results.
+- **Projects whose path no longer exists.** Automatic registration can leave a
+  project whose repository was later deleted. `soto project list` marks it as
+  `missing`. soto does not delete it, because its directory can contain a
+  setup script. To unregister the project, delete its directory.
+- **Worktrees created by other tools.** soto recognizes such a worktree when
+  it selects the project from the current directory. `list`, `switch`, and
+  `remove` see only the workspace root. To bring the branch into soto, remove
+  the worktree with `git worktree remove`, then run `soto create` with the
+  same branch. soto reuses the local branch, so no commit is lost.
+- **Git version.** soto does not check the version of Git. With a version
+  before 2.38, some commands fail with the error message of Git.

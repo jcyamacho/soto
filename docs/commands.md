@@ -1,0 +1,347 @@
+# Commands
+
+A person and a coding agent get the same behavior from the same command line.
+soto never asks for confirmation. It reports through its output and its exit
+code. The only interactive screen is the picker of `soto switch`.
+
+Every command accepts `--help`. `soto --version` prints the version.
+
+## Output and exit codes
+
+- Standard output contains only the result that another program can use: the
+  workspace path for `create` and `switch`, the table for `list` and
+  `project list`, or the shell code for `shell init`. Paths are absolute.
+- Standard error contains the report for each repository, warnings, error
+  messages, and the output of setup scripts.
+
+| Exit code | Meaning                                                  |
+| --------- | -------------------------------------------------------- |
+| 0         | The command completed for every repository               |
+| 1         | A check failed, or a repository or a setup script failed |
+| 2         | The command line is invalid                              |
+
+`create` and `remove` write one report line for each repository:
+
+```text
+<project id>  <status>  <detail>
+```
+
+## `soto create`
+
+```text
+soto create [-p <project>] [--base <ref>] [--no-fetch] [--no-setup] <branch>
+```
+
+Creates the workspace for `<branch>`, or completes it if part of it exists.
+For a group project, soto processes every member.
+
+### Step 1: check
+
+soto creates no worktree and no branch in this step. It checks that `<branch>`
+is a valid Git branch name. Then, for each repository, it checks all of these
+conditions:
+
+- The project path exists and is the main worktree of a Git repository.
+- soto can reach the remote. soto asks the remote whether the branch exists
+  there and what the default branch is. Then it fetches the base branch and,
+  if the remote has it, the branch.
+- The destination directory is free, or it already is the worktree of the
+  branch. A directory is free when it does not exist or is empty.
+- The branch is not checked out in a worktree outside this workspace.
+- The base ref resolves to a commit, when the repository needs a new branch.
+
+soto runs the checks of all members at the same time, so the fetches run in
+parallel. If any check fails, soto creates nothing, reports every failed
+check, and exits with code 1.
+
+`--no-fetch` skips all contact with the remote, so that `create` works without
+a network connection. soto then uses the remote state that Git already has
+locally. With this option, a new branch can start from a base that is out of
+date.
+
+If a repository has no remote with the configured name, soto does not fetch
+for that repository.
+
+### Step 2: create
+
+For each repository, soto uses the first case that matches:
+
+| Case                                      | Action                         | Reported as |
+| ----------------------------------------- | ------------------------------ | ----------- |
+| The worktree already exists on the branch | Nothing                        | `exists`    |
+| A local branch with that name exists      | Add a worktree for it          | `reused`    |
+| The remote has a branch with that name    | Create a local tracking branch | `tracked`   |
+| The branch does not exist                 | Create it from the base        | `created`   |
+
+If a repository fails in this step, soto continues with the other
+repositories, reports the failed one as `failed`, and exits with code 1. soto
+does not undo what it created. Running the same command again completes the
+workspace.
+
+### The base of a new branch
+
+soto uses the first of these that applies:
+
+1. The `--base <ref>` option. `<ref>` is any ref that Git resolves to a commit
+   in the repository, for example `origin/release`, a tag, a commit id, or a
+   local branch. For a group project, the ref must resolve in every member
+   that needs a new branch.
+2. `<remote>/<base>`, where `<base>` is the `base` key of the project.
+3. `<remote>/<default>`, where `<default>` is the default branch of the
+   remote. soto asks the remote for it. With `--no-fetch`, or if the remote
+   has no default branch, soto uses the default branch that Git recorded
+   locally for the remote.
+4. For a repository with no remote: the branch that is checked out in the
+   source repository.
+
+If none applies, the check step fails and tells the user to set `base` or to
+pass `--base`. soto does not guess a branch name.
+
+A new branch starts at the commit that the base resolved to in the check step.
+It has no upstream until the user pushes it.
+
+### Step 3: link and set up
+
+For a group project, soto creates the links for the entries of the `files`
+directory. Then soto runs the setup script of each repository whose worktree
+is new in this run, one after another, in the order of `members`. `--no-setup`
+skips the scripts.
+
+A script that is not executable or that exits with an error is reported as
+`setup-failed`. soto continues with the other scripts and exits with code 1.
+
+See [Configuration](configuration.md#setup-script) for both features.
+
+### Result
+
+When every repository and every script succeeded, soto prints the path of the
+workspace directory and, with shell integration, changes to that directory.
+Otherwise soto prints no path and does not change directory.
+
+```console
+$ soto create -p checkout promo-codes
+api  created  promo-codes from origin/main
+web  tracked  promo-codes from origin/promo-codes
+/home/me/soto/checkout/promo-codes
+```
+
+## `soto switch`
+
+```text
+soto switch [-p <project>] [<branch>]
+```
+
+With `<branch>`, `switch` prints the workspace directory of that branch and,
+with shell integration, changes to it. The command fails if the workspace does
+not exist, and names the `create` command.
+
+Without `<branch>`, `switch` opens an interactive picker. The picker lists
+every workspace, and then the source repository of every repository project.
+With `-p`, the picker lists only the entries of that project. The user types
+to filter the list, presses Enter to change to the selected entry, or presses
+Escape to leave without a change. After Escape, soto prints nothing and exits
+with code 1.
+
+soto draws the picker on the terminal device. Standard output still contains
+only the destination path.
+
+The picker needs a terminal. When standard input is not a terminal, `switch`
+without `<branch>` fails with exit code 2. An agent or a script must therefore
+pass the branch.
+
+## `soto remove`
+
+```text
+soto remove [-p <project>] [--force] [--keep-branches | --delete-branches]
+            <branch>...
+```
+
+Removes one or more workspaces of one project. At least one branch is
+required.
+
+### Step 1: check
+
+soto changes nothing in this step. The command fails with code 1, and removes
+nothing, in these cases:
+
+- A workspace does not exist.
+- The current directory is inside a workspace.
+- A worktree of a workspace has uncommitted changes or untracked files.
+- A member worktree of a group workspace is on another branch than the
+  workspace.
+- The workspace directory of a group project contains files that soto did not
+  create. soto created the member worktrees and the links to the entries of
+  the `files` directory.
+
+`--force` allows removal in the last three cases. soto then discards the
+changes and the other files. `--force` does not change the first two cases.
+
+### Step 2: remove
+
+soto removes each worktree with `git worktree remove`, removes the links, and
+removes the workspace directory. soto also removes
+`<workspace-root>/<project>` when it becomes empty. soto never removes the
+workspace root.
+
+If a repository fails in this step, soto continues with the others, reports
+the failure, and exits with code 1. The directory of a group workspace stays
+when a member failed. Running the same command again completes the removal.
+
+### Branches
+
+After soto removes a worktree, it deletes the local branch only when no change
+would be lost. That is the case when one of these conditions is true:
+
+- The tip of the branch is reachable from the base branch of the remote, or
+  from the upstream of the branch.
+- Merging the branch into the base branch of the remote would add no change.
+  This condition detects a branch that was merged by squash or by rebase. In
+  that case the commits differ, but the base branch already has their content.
+
+In any other case soto keeps the branch.
+
+The base branch here is `<remote>/<base>`, or the default branch that Git
+recorded locally for the remote. `remove` does not fetch. It decides from the
+remote state that Git already has locally.
+
+The options change this behavior:
+
+- `--keep-branches` keeps every branch.
+- `--delete-branches` deletes every branch, including branches with commits
+  that exist nowhere else.
+
+Two rules hold with every option. soto never deletes a branch whose name is
+the name of the base branch. soto never deletes the branch of a member
+worktree that was on another branch than the workspace.
+
+The report shows the decision for each repository:
+
+| Detail                      | Meaning                                    |
+| --------------------------- | ------------------------------------------ |
+| `branch deleted`            | soto deleted the local branch              |
+| `branch kept`               | `--keep-branches` kept the branch          |
+| `branch kept (unmerged)`    | Deleting the branch would lose changes     |
+| `branch kept (base branch)` | The branch has the name of the base branch |
+
+```console
+$ soto remove fix-login spike
+api  removed  fix-login, branch deleted
+api  removed  spike, branch kept (unmerged)
+```
+
+## `soto list`
+
+```text
+soto list [-p <project>]
+```
+
+Lists workspaces, sorted by project and then by branch. Without `-p`, the list
+contains the workspaces of all valid projects. soto finds workspaces by
+reading the workspace root of each project, and reads the branch of each one
+from Git. soto ignores directories that are not workspaces.
+
+| Column  | Content                             |
+| ------- | ----------------------------------- |
+| PROJECT | Project id                          |
+| BRANCH  | Branch name                         |
+| STATE   | `clean`, `dirty`, or `incomplete`   |
+| PATH    | Workspace directory                 |
+
+A workspace is `incomplete` when a member worktree is missing or is on another
+branch. Otherwise it is `dirty` when any worktree has uncommitted changes or
+untracked files.
+
+## `soto project list`
+
+Lists the registered projects.
+
+| Column  | Content                                              |
+| ------- | ---------------------------------------------------- |
+| PROJECT | Project id                                           |
+| FORM    | `repository` or `group`                              |
+| SOURCE  | Path of the source repository, or the member ids     |
+| STATE   | `ok`, `missing`, or `invalid`                        |
+
+A repository project whose path does not exist is `missing`. A project with an
+invalid configuration is `invalid`, and soto writes the reason to standard
+error.
+
+## `soto project add`
+
+```text
+soto project add [--id <id>] [<path>]
+soto project add --id <id> --member <id> [--member <id>]...
+```
+
+The first form registers a repository project. `<path>` defaults to the
+current directory, and `--id` defaults to the directory name of the
+repository. soto stores the main worktree of the repository at `<path>`.
+
+The second form registers a group project. Every member must be the id of a
+registered repository project, and no member can appear twice.
+
+`add` fails if the id exists.
+
+## `soto project setup`
+
+```text
+soto project setup [-p <project>]
+```
+
+Opens the setup script of a repository project in the editor named by
+`$VISUAL` or `$EDITOR`. If the script does not exist, soto first creates it
+from a template and makes it executable. The template documents the `SOTO_*`
+variables and contains commented examples.
+
+The command fails for a group project.
+
+## `soto shell init`
+
+```text
+soto shell init <zsh|bash|fish>
+```
+
+Prints shell code for the named shell. The user loads it from the startup file
+of the shell:
+
+```sh
+eval "$(soto shell init zsh)"     # zsh, after compinit
+eval "$(soto shell init bash)"    # bash
+soto shell init fish | source     # fish
+```
+
+The code defines two things:
+
+- A function named `soto` that runs the program and then changes directory
+  when `create` or `switch` succeeds. A program cannot change the directory of
+  the shell that started it, so this function is required for that behavior.
+- Completions.
+
+The function passes the path of a temporary file in the environment variable
+`SOTO_CD_FILE`. When `create` or `switch` succeeds, the program writes the
+destination directory to that file. The function changes to that directory,
+deletes the file, and returns the exit code of the program.
+
+Completions offer:
+
+- For `-p`: the project ids
+- For `create`: the local and remote branches of the project that have no
+  workspace. Remote branches are the ones that Git already knows locally.
+- For `switch` and `remove`: the branches of the project that have a workspace
+
+Without shell integration, every command still works. `create` and `switch`
+print the destination path, so a script or an agent can run
+`cd "$(soto create fix-login)"`.
+
+## Safety rules
+
+These rules apply to every command:
+
+- soto deletes a branch with unmerged commits only with `--delete-branches`.
+- soto never deletes a branch whose name is the name of the base branch.
+- soto removes a worktree with uncommitted changes only with `--force`.
+- soto removes only worktrees that are inside a workspace root. soto never
+  removes a source repository.
+- soto never replaces an existing file when it creates links.
+- soto never changes or deletes an existing file in the config directory.
+- soto runs only the setup scripts in the config directory.

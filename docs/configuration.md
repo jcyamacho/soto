@@ -1,0 +1,177 @@
+# Configuration
+
+soto reads its configuration from plain files in one directory. It has no
+database and no state file.
+
+## Config directory
+
+soto uses the first of these locations that is set:
+
+1. `$SOTO_CONFIG_DIR`
+2. `$XDG_CONFIG_HOME/soto`
+3. `~/.config/soto`
+
+```text
+~/.config/soto/
+  config.toml              optional global settings
+  projects/
+    api/
+      project.toml         path = "~/code/api"
+      setup                optional setup script
+    checkout/
+      project.toml         members = ["api", "web"]
+      files/
+        AGENTS.md          linked into every workspace of "checkout"
+```
+
+The name of a project directory is the project id. The file system therefore
+guarantees that ids are unique.
+
+soto creates files in this directory in two cases: when it registers a
+project, and when `soto project setup` creates a missing setup script. soto
+never changes or deletes an existing file. To change a project, edit its
+files. To unregister a project, delete its directory.
+
+Because the directory contains only plain files, a user can keep it under
+version control.
+
+## `config.toml`
+
+| Key              | Default  | Meaning                             |
+| ---------------- | -------- | ----------------------------------- |
+| `workspace_root` | `~/soto` | Directory that holds all workspaces |
+
+The environment variable `SOTO_WORKSPACE_ROOT` overrides `workspace_root`. Any
+unknown key is an error, and every command that reads the configuration fails
+until the file is correct.
+
+## `project.toml`
+
+A repository project:
+
+```toml
+path = "~/code/api"
+
+# Optional
+remote = "origin"           # remote that soto fetches from. Default: "origin"
+base = "main"               # base for new branches. Default: remote's default
+workspace_root = "~/work"   # where soto creates the workspaces of this project
+```
+
+A group project:
+
+```toml
+members = ["api", "web"]
+
+# Optional
+workspace_root = "~/work"   # where soto creates the workspaces of this project
+```
+
+Rules:
+
+- A project has `path` or `members`, and never both.
+- `path` is the location of the existing repository. It must be the main
+  worktree of the repository. A linked worktree and a bare repository are not
+  accepted. soto checks this when a command uses the repository.
+- `workspace_root` replaces the global workspace root for that project only.
+- `path` and `workspace_root` must be absolute or start with `~`. A relative
+  path is an error.
+- `base` is the name of a branch on the remote, without the remote name.
+  Without it, a new branch starts from the default branch of the remote.
+- `members` must contain at least one id, and no id twice. The order of
+  `members` is the order in which soto processes the repositories.
+- Every member must be the id of a registered repository project.
+- A group project accepts only `members` and `workspace_root`.
+- The key `url` is reserved. soto accepts it in a repository project and
+  ignores it.
+- Any other unknown key is an error.
+
+### Invalid configuration
+
+A project is invalid when its directory name is not a valid id, when its
+`project.toml` is missing or breaks a rule above, or when a member is not a
+registered repository project.
+
+A command that needs an invalid project fails with exit code 1, and names the
+file and the rule. `soto project list` still runs and marks the project as
+`invalid`. `soto list` without `-p` skips invalid projects.
+
+## Setup script
+
+A repository project can have a setup script. The script is an executable file
+named exactly `setup`, with no extension, in the project directory. soto runs
+it after soto creates a new worktree of that project.
+
+The file has no extension because the script can be written in any language.
+The first line of the script names the interpreter:
+
+```sh
+#!/bin/sh
+ln -s "$SOTO_SOURCE/.env" .env
+npm ci
+```
+
+soto runs the script with the new worktree as the working directory and with
+these environment variables:
+
+| Variable         | Value                         |
+| ---------------- | ----------------------------- |
+| `SOTO_PROJECT`   | Id of the repository project  |
+| `SOTO_BRANCH`    | Branch of the workspace       |
+| `SOTO_SOURCE`    | Path of the source repository |
+| `SOTO_WORKTREE`  | Path of the new worktree      |
+| `SOTO_WORKSPACE` | Path of the workspace         |
+
+For a workspace of a repository project, `SOTO_WORKSPACE` equals
+`SOTO_WORKTREE`. For a workspace of a group project, `SOTO_WORKSPACE` is the
+directory that contains the member worktrees.
+
+More rules:
+
+- soto sends the output of the script to standard error, because standard
+  output of soto carries only the workspace path.
+- The script receives no input.
+- If the file exists and is not executable, soto does not run it and reports
+  `setup-failed` for that repository.
+- The script runs only for a worktree that soto creates in the same run. It
+  does not run again for a worktree that exists.
+- A group project has no setup script of its own. soto runs the script of each
+  member, one after another, in the order of `members`.
+
+soto runs only scripts from the config directory. soto never runs a script
+that comes from a repository, so pulling or cloning code cannot change what
+soto executes.
+
+`soto project setup` creates the script from a template and opens it in an
+editor.
+
+## Linked files of a group project
+
+A group project can have a directory named `files` in its project directory.
+When soto creates or completes a workspace of the group project, it creates a
+symbolic link in the workspace directory for every entry directly inside
+`files`. An entry that is a directory is linked as one directory.
+
+The typical use is an `AGENTS.md` file that explains how the member
+repositories relate. Because the workspace contains a link and not a copy, an
+edit made in any workspace changes the one file in the `files` directory.
+
+soto never replaces an existing file. If the destination exists and is not
+that link, soto leaves it unchanged and prints a warning.
+
+soto does not use a `files` directory in a repository project. A link inside a
+worktree would appear to Git as an untracked file. Use the setup script for
+that case.
+
+## Environment variables
+
+| Variable              | Used for                                     |
+| --------------------- | -------------------------------------------- |
+| `SOTO_CONFIG_DIR`     | Location of the config directory             |
+| `XDG_CONFIG_HOME`     | Parent of the default config directory       |
+| `SOTO_WORKSPACE_ROOT` | Overrides `workspace_root` of `config.toml`  |
+| `SOTO_CD_FILE`        | File that receives the destination directory |
+| `VISUAL`, `EDITOR`    | Editor of `soto project setup`               |
+
+The shell function sets `SOTO_CD_FILE`. See
+[Commands](commands.md#soto-shell-init).
