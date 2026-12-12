@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -280,8 +279,7 @@ func (a *app) listCommand() *cobra.Command {
 				return err
 			}
 
-			table := tabwriter.NewWriter(a.env.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(table, "PROJECT\tBRANCH\tSTATE\tPATH")
+			rows := [][]string{{"PROJECT", "BRANCH", "STATE", "PATH"}}
 
 			for _, ws := range workspaces {
 				state, err := ws.State(ctx)
@@ -289,10 +287,10 @@ func (a *app) listCommand() *cobra.Command {
 					return err
 				}
 
-				fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", ws.Project.ID, ws.Branch, state, ws.Dir)
+				rows = append(rows, []string{ws.Project.ID, ws.Branch, state, ws.Dir})
 			}
 
-			return table.Flush()
+			return writeTable(a.env.Stdout, rows)
 		}),
 	}
 

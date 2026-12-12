@@ -190,7 +190,7 @@ func (p *RemovePlan) Execute(ctx context.Context, stderr io.Writer) bool {
 		// next run.
 		if removed && p.project.IsGroup() {
 			if err := p.removeDir(item); err != nil {
-				fmt.Fprintf(stderr, "soto: %v\n", err)
+				rep.notef("soto: %v", err)
 				removed = false
 			}
 		}

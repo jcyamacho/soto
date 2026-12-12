@@ -3,6 +3,7 @@ package cli
 import (
 	_ "embed"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 )
@@ -46,22 +47,27 @@ func (a *app) shellInitCommand() *cobra.Command {
 			out := a.env.Stdout
 			root := cmd.Root()
 
+			var function string
+			var completions func(io.Writer) error
+
 			switch args[0] {
 			case "zsh":
-				fmt.Fprintln(out, posixFunction)
-
-				return root.GenZshCompletion(out)
+				function, completions = posixFunction, root.GenZshCompletion
 			case "bash":
-				fmt.Fprintln(out, posixFunction)
-
-				return root.GenBashCompletionV2(out, true)
+				function = posixFunction
+				completions = func(w io.Writer) error { return root.GenBashCompletionV2(w, true) }
 			case "fish":
-				fmt.Fprintln(out, fishFunction)
-
-				return root.GenFishCompletion(out, true)
+				function = fishFunction
+				completions = func(w io.Writer) error { return root.GenFishCompletion(w, true) }
+			default:
+				return usageErrorf("unknown shell %q; soto supports zsh, bash, and fish", args[0])
 			}
 
-			return usageErrorf("unknown shell %q; soto supports zsh, bash, and fish", args[0])
+			if _, err := fmt.Fprintln(out, function); err != nil {
+				return err
+			}
+
+			return completions(out)
 		}),
 	}
 }

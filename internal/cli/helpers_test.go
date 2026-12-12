@@ -25,7 +25,7 @@ func runTests(m *testing.M) int {
 
 		return 1
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	gitConfig := filepath.Join(dir, "gitconfig")
 	content := "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n"
@@ -36,8 +36,13 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 
-	os.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
-	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for key, value := range map[string]string{"GIT_CONFIG_GLOBAL": gitConfig, "GIT_CONFIG_NOSYSTEM": "1"} {
+		if err := os.Setenv(key, value); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+
+			return 1
+		}
+	}
 
 	return m.Run()
 }

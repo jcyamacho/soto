@@ -381,11 +381,11 @@ func (p *CreatePlan) Execute(ctx context.Context, stderr io.Writer, skipSetup bo
 	if p.project.IsGroup() && mkdirErr == nil {
 		warnings, err := linkFiles(p.project.FilesDir(), p.Dir)
 		for _, warning := range warnings {
-			fmt.Fprintf(stderr, "warning: %s\n", warning)
+			rep.notef("warning: %s", warning)
 		}
 
 		if err != nil {
-			fmt.Fprintf(stderr, "soto: %v\n", err)
+			rep.notef("soto: %v", err)
 			ok = false
 		}
 	}

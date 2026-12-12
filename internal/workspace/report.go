@@ -8,7 +8,8 @@ import (
 	"github.com/jcyamacho/soto/internal/config"
 )
 
-// report writes one line for each repository of a command.
+// report writes the lines that a command reports on standard error: one line
+// for each repository, and warnings and errors that concern the workspace.
 type report struct {
 	w       io.Writer
 	idWidth int
@@ -26,5 +27,11 @@ func newReport(w io.Writer, repos []config.Project) report {
 func (r report) line(id, status, detail string) {
 	line := fmt.Sprintf("%-*s  %-7s  %s", r.idWidth, id, status, detail)
 
-	fmt.Fprintln(r.w, strings.TrimRight(line, " "))
+	r.notef("%s", strings.TrimRight(line, " "))
+}
+
+// notef writes one line. It ignores the write error, because a failed write to
+// standard error leaves no place to report it.
+func (r report) notef(format string, args ...any) {
+	_, _ = fmt.Fprintf(r.w, format+"\n", args...)
 }

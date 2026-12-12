@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -82,7 +81,7 @@ func (a *app) projectAddCommand() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(a.env.Stderr, "registered project %q at %s\n", p.ID, cfg.Tilde(p.Path))
+			logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(p.Path))
 
 			return nil
 		}),
@@ -126,7 +125,7 @@ func (a *app) addGroup(cfg *config.Config, projects config.Projects, id string, 
 		return err
 	}
 
-	fmt.Fprintf(a.env.Stderr, "registered project %q with members %s\n", p.ID, strings.Join(p.Members, ", "))
+	logf(a.env.Stderr, "registered project %q with members %s", p.ID, strings.Join(p.Members, ", "))
 
 	return nil
 }
@@ -142,21 +141,20 @@ func (a *app) projectListCommand() *cobra.Command {
 				return err
 			}
 
-			table := tabwriter.NewWriter(a.env.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(table, "PROJECT\tFORM\tSOURCE\tSTATE")
+			rows := [][]string{{"PROJECT", "FORM", "SOURCE", "STATE"}}
 
 			for _, p := range projects {
 				form, source, state := describeProject(p)
-				fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", p.ID, form, source, state)
+				rows = append(rows, []string{p.ID, form, source, state})
 			}
 
-			if err := table.Flush(); err != nil {
+			if err := writeTable(a.env.Stdout, rows); err != nil {
 				return err
 			}
 
 			for _, p := range projects {
 				if p.Err != nil {
-					fmt.Fprintf(a.env.Stderr, "soto: %v\n", p.Err)
+					logf(a.env.Stderr, "soto: %v", p.Err)
 				}
 			}
 

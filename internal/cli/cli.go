@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -62,14 +64,14 @@ type app struct {
 func Main(ctx context.Context) int {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "soto: %v\n", err)
+		logf(os.Stderr, "soto: %v", err)
 
 		return 1
 	}
 
 	dir, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "soto: %v\n", err)
+		logf(os.Stderr, "soto: %v", err)
 
 		return 1
 	}
@@ -107,12 +109,12 @@ func Run(ctx context.Context, env Env) int {
 	case errors.Is(err, errReported):
 		return 1
 	case !a.started || isUsage:
-		fmt.Fprintf(env.Stderr, "soto: %v\nRun 'soto --help' for usage.\n", err)
+		logf(env.Stderr, "soto: %v\nRun 'soto --help' for usage.", err)
 
 		return 2
 	}
 
-	fmt.Fprintf(env.Stderr, "soto: %v\n", err)
+	logf(env.Stderr, "soto: %v", err)
 
 	return 1
 }
@@ -231,7 +233,7 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 		return p, err
 	}
 
-	fmt.Fprintf(a.env.Stderr, "registered project %q at %s\n", p.ID, cfg.Tilde(p.Path))
+	logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(p.Path))
 
 	return p, nil
 }
@@ -239,7 +241,9 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 // arrive reports the directory that the shell changes to: on standard output
 // for other programs, and in the file that the shell function reads.
 func (a *app) arrive(dir string) error {
-	fmt.Fprintln(a.env.Stdout, dir)
+	if _, err := fmt.Fprintln(a.env.Stdout, dir); err != nil {
+		return err
+	}
 
 	file := a.env.Getenv("SOTO_CD_FILE")
 	if file == "" {
@@ -249,9 +253,28 @@ func (a *app) arrive(dir string) error {
 	return os.WriteFile(file, []byte(dir+"\n"), 0o600)
 }
 
+// logf writes one message to standard error. It ignores the write error,
+// because a failed write to standard error leaves no place to report it.
+func logf(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format+"\n", args...)
+}
+
+// writeTable prints rows as aligned columns. The first row is the header.
+func writeTable(w io.Writer, rows [][]string) error {
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+
+	for _, row := range rows {
+		if _, err := fmt.Fprintln(table, strings.Join(row, "\t")); err != nil {
+			return err
+		}
+	}
+
+	return table.Flush()
+}
+
 func (a *app) reportErrors(errs []error) error {
 	for _, err := range errs {
-		fmt.Fprintf(a.env.Stderr, "soto: %v\n", err)
+		logf(a.env.Stderr, "soto: %v", err)
 	}
 
 	return errReported

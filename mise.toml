@@ -1,0 +1,19 @@
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+
+[tasks.test]
+description = "Run Go tests with the race detector"
+run = "go test -race ./..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run"
+
+[tasks.build]
+description = "Compile all packages"
+run = "go build ./..."
+
+[tasks.check]
+description = "Run all checks"
+depends = ["lint", "test", "build"]

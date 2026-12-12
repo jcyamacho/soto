@@ -143,7 +143,8 @@ from a repository.
 ## Development
 
 ```sh
-go test ./...
+mise install      # install the pinned Go and golangci-lint, once
+mise run check    # lint, test, and build
 ```
 
 The tests run soto against real Git repositories in temporary directories,

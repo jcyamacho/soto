@@ -1,0 +1,44 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - usetesting
+
+  settings:
+    depguard:
+      rules:
+        git:
+          files:
+            - "**/internal/git/*.go"
+            - "**/internal/git/**/*.go"
+          list-mode: lax
+          deny:
+            - pkg: "github.com/jcyamacho/soto/"
+              desc: "git may not import other packages in this module"
+        config:
+          files:
+            - "**/internal/config/*.go"
+            - "**/internal/config/**/*.go"
+          list-mode: lax
+          deny:
+            - pkg: "github.com/jcyamacho/soto/"
+              desc: "config may not import other packages in this module"
+        workspace:
+          files:
+            - "**/internal/workspace/*.go"
+            - "**/internal/workspace/**/*.go"
+          list-mode: lax
+          allow:
+            - "github.com/jcyamacho/soto/internal/config$"
+            - "github.com/jcyamacho/soto/internal/git$"
+          deny:
+            - pkg: "github.com/jcyamacho/soto/"
+              desc: "workspace may only import internal/config and internal/git from this module"
+    usetesting:
+      context-background: true
+      context-todo: true
+
+formatters:
+  enable:
+    - gofmt

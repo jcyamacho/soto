@@ -18,7 +18,8 @@ internal/
   git/                   one function for each git command that soto runs
 ```
 
-Each package depends only on the packages below it in this list.
+Each package depends only on the packages below it in this list. The linter
+enforces the import rules of `workspace`, `config`, and `git` with depguard.
 
 ### `internal/git`
 
@@ -180,11 +181,32 @@ release build can set it with
 | `github.com/ktr0731/go-fuzzyfinder` | The picker of `soto switch`      |
 | `golang.org/x/term`                 | Detecting a terminal             |
 
-## Tests
+## Checks
+
+`mise.toml` pins the versions of Go and golangci-lint, and defines the tasks:
 
 ```sh
-go test ./...
+mise install      # install the pinned tools, once
+mise run check    # lint, test, and build
 ```
+
+| Task    | Command               | Checks                                     |
+| ------- | --------------------- | ------------------------------------------ |
+| `lint`  | `golangci-lint run`   | Formatting, static analysis, import rules  |
+| `test`  | `go test -race ./...` | The tests, with the race detector          |
+| `build` | `go build ./...`      | That every package compiles                |
+| `check` | The three tasks above | Everything that a change must pass         |
+
+`.golangci.yml` configures the linter. Besides the default linters, it enables
+`depguard` for the import rules between packages, `usetesting` for the helpers
+of the `testing` package, and the `gofmt` formatter.
+
+The GitHub Actions workflow `.github/workflows/check.yml` runs
+`mise run check` for every pull request to `main` and every push to `main`. It
+runs on Linux and on macOS, because soto supports both and its path handling
+differs between them.
+
+## Tests
 
 The tests in `internal/cli` run complete commands against real Git
 repositories in temporary directories, with local bare repositories as
