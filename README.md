@@ -27,6 +27,14 @@ The technical documentation is in [docs](docs/README.md).
 
 soto needs Git 2.38 or later, and runs on macOS and Linux.
 
+Install the latest release with Homebrew:
+
+```sh
+brew install jcyamacho/tap/soto
+```
+
+Or install with Go:
+
 ```sh
 go install github.com/jcyamacho/soto@latest
 ```
@@ -143,9 +151,26 @@ from a repository.
 ## Development
 
 ```sh
-mise install      # install the pinned Go and golangci-lint, once
+mise install      # install the pinned tools, once
 mise run check    # lint, test, and build
 ```
 
 The tests run soto against real Git repositories in temporary directories,
 with local bare repositories as remotes.
+
+## Release
+
+Create and push the next version tag from a clean `main`:
+
+```sh
+mise run release patch    # or minor, major
+```
+
+The task computes the next version from the existing tags, runs the checks,
+and pushes an annotated tag. The tag starts the release workflow, which runs
+the checks again, builds the binaries with GoReleaser, publishes a GitHub
+Release, and updates the `soto` formula in `jcyamacho/homebrew-tap`.
+
+The repository needs a `TAP_GITHUB_TOKEN` secret with write access to
+`jcyamacho/homebrew-tap`, and the tap needs a `Formula/soto.rb` formula for
+the workflow to update.

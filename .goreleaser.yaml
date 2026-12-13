@@ -1,0 +1,49 @@
+version: 2
+
+project_name: soto
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: soto
+    main: .
+    binary: soto
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/jcyamacho/soto/internal/cli.version={{ .Version }}
+
+archives:
+  - id: soto
+    ids:
+      - soto
+    formats:
+      - tar.gz
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- .Version }}_
+      {{- .Os }}_
+      {{- .Arch }}
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

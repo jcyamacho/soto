@@ -183,7 +183,8 @@ release build can set it with
 
 ## Checks
 
-`mise.toml` pins the versions of Go and golangci-lint, and defines the tasks:
+`mise.toml` pins the versions of Go, golangci-lint, and svu, and defines the
+tasks:
 
 ```sh
 mise install      # install the pinned tools, once
@@ -205,6 +206,22 @@ The GitHub Actions workflow `.github/workflows/check.yml` runs
 `mise run check` for every pull request to `main` and every push to `main`. It
 runs on Linux and on macOS, because soto supports both and its path handling
 differs between them.
+
+## Releases
+
+`mise run release patch|minor|major` refuses a dirty worktree, computes the
+next version tag from the existing tags with `svu`, runs `mise run check`, and
+pushes an annotated tag such as `v0.2.0`.
+
+The workflow `.github/workflows/release.yml` runs for every pushed `v*` tag:
+
+1. It runs `mise run check`.
+2. GoReleaser builds soto for macOS and Linux on amd64 and arm64, with the
+   version in `internal/cli.version`, and publishes the archives and their
+   checksums as a GitHub Release. `.goreleaser.yaml` configures it.
+3. It updates `Formula/soto.rb` in `jcyamacho/homebrew-tap` to the source
+   archive of the tag, with the token in the `TAP_GITHUB_TOKEN` secret. The
+   formula builds soto from source with Go.
 
 ## Tests
 

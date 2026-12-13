@@ -1,6 +1,7 @@
 [tools]
 go = "1.27.5"
 golangci-lint = "2.16.0"
+"aqua:caarlos0/svu" = "3.4.4"
 
 [tasks.test]
 description = "Run Go tests with the race detector"
@@ -17,3 +18,42 @@ run = "go build ./..."
 [tasks.check]
 description = "Run all checks"
 depends = ["lint", "test", "build"]
+
+[tasks.release]
+description = "Create and push a release tag: mise run release patch|minor|major"
+usage = '''
+arg "<bump>" help="Version bump" {
+  choices "patch" "fix" "minor" "major"
+}
+'''
+run = '''
+bump="${usage_bump}"
+
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  echo "worktree is dirty; commit or stash changes before releasing" >&2
+  exit 1
+fi
+
+git fetch --tags origin
+
+case "$bump" in
+  patch|fix)
+    next="$(svu patch)"
+    ;;
+  minor)
+    next="$(svu minor)"
+    ;;
+  major)
+    next="$(svu major)"
+    ;;
+  *)
+    echo "usage: mise run release patch|minor|major" >&2
+    exit 1
+    ;;
+esac
+
+mise run check
+
+git tag -a "$next" -m "Release $next"
+git push origin "$next"
+'''
