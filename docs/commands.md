@@ -10,17 +10,19 @@ Every command accepts `--help`. `soto --version` prints the version.
 
 - Standard output contains only the result that another program can use: the
   workspace path for `create` and `switch`, the table for `list` and
-  `project list`, or the shell code for `shell init`. Paths are absolute.
+  `project list`, the shell code for `shell init`, or the standard output of
+  the command that `exec` runs. Paths are absolute.
 - Standard error contains the report for each repository, warnings, error
-  messages, and the output of setup scripts.
+  messages, the output of setup scripts, and the standard error of the
+  command that `exec` runs.
 
-| Exit code | Meaning                                                  |
-| --------- | -------------------------------------------------------- |
-| 0         | The command completed for every repository               |
-| 1         | A check failed, or a repository or a setup script failed |
-| 2         | The command line is invalid                              |
+| Exit code | Meaning                                                              |
+| --------- | -------------------------------------------------------------------- |
+| 0         | The command completed for every repository                           |
+| 1         | A check failed, or a repository, a setup script, or a command failed |
+| 2         | The command line is invalid                                          |
 
-`create` and `remove` write one report line for each repository:
+`create`, `remove`, and `exec` write one report line for each repository:
 
 ```text
 <project id>  <status>  <detail>
@@ -251,6 +253,56 @@ A workspace is `incomplete` when a member worktree is missing or is on another
 branch. Otherwise it is `dirty` when any worktree has uncommitted changes or
 untracked files.
 
+## `soto exec`
+
+```text
+soto exec [-p <project>] [<branch>] -- <command> [<arg>...]
+```
+
+Runs a command in every worktree of a workspace. Without `<branch>`, soto
+uses the workspace that contains the current directory. Everything after `--`
+is the command and its arguments. soto runs the program directly, without a
+shell. To use shell syntax, run a shell, for example
+`soto exec -- sh -c 'git add -A && git commit -m wip'`.
+
+### Step 1: check
+
+soto runs nothing in this step. The command fails with code 1, and runs
+nothing, in these cases:
+
+- The workspace does not exist.
+- Without `<branch>`, the current directory is not inside a workspace of the
+  project.
+- A member worktree is missing, or is on another branch than the workspace.
+
+### Step 2: run
+
+soto runs the command in each worktree, with the worktree as the working
+directory, one after another in the order of `members`. A failed command does
+not stop the others. soto reports each repository as `ok`, or as `failed` with
+the reason, and exits with code 1 when any command failed.
+
+```console
+$ soto exec -p checkout promo-codes -- git status --short
+ M handler.go
+api  ok
+web  ok
+```
+
+The command receives no input. Its standard output goes to standard output of
+soto, so `soto exec` works in a pipe. Its standard error goes to standard
+error, together with the report lines.
+
+The command gets the environment of soto, except `SOTO_CD_FILE`, which belongs
+to the shell function, and `PWD`, which soto sets to the worktree. soto adds
+no `SOTO_*` variable, so any command works without knowing about soto. A
+program that needs the project or the workspace reads them from Git in its
+working directory.
+
+When soto receives an interrupt or a termination signal, it sends `SIGTERM` to
+the running command and waits up to 5 seconds for it to end. After that time
+soto kills the command. soto starts no command for the members that remain.
+
 ## `soto project list`
 
 Lists the registered projects.
@@ -327,7 +379,8 @@ Completions offer:
 - For `-p`: the project ids
 - For `create`: the local and remote branches of the project that have no
   workspace. Remote branches are the ones that Git already knows locally.
-- For `switch` and `remove`: the branches of the project that have a workspace
+- For `switch`, `remove`, and `exec`: the branches of the project that have a
+  workspace
 
 Without shell integration, every command still works. `create` and `switch`
 print the destination path, so a script or an agent can run
@@ -344,4 +397,6 @@ These rules apply to every command:
   removes a source repository.
 - soto never replaces an existing file when it creates links.
 - soto never changes or deletes an existing file in the config directory.
-- soto runs only the setup scripts in the config directory.
+- soto runs only the setup scripts in the config directory and the commands
+  that the user passes to `soto exec`. soto never runs a script that comes from
+  a repository on its own.

@@ -32,6 +32,9 @@ type Env struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	Getenv func(string) string
+	// Environ is the environment in the form of os.Environ. soto passes it to
+	// the commands of soto exec.
+	Environ []string
 	// Dir is the current directory.
 	Dir  string
 	Home string
@@ -77,14 +80,15 @@ func Main(ctx context.Context) int {
 	}
 
 	env := Env{
-		Args:   os.Args[1:],
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-		Getenv: os.Getenv,
-		Dir:    dir,
-		Home:   home,
-		Pick:   terminalPicker(os.Stdin),
+		Args:    os.Args[1:],
+		Stdin:   os.Stdin,
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		Getenv:  os.Getenv,
+		Environ: os.Environ(),
+		Dir:     dir,
+		Home:    home,
+		Pick:    terminalPicker(os.Stdin),
 	}
 
 	return Run(ctx, env)
@@ -139,6 +143,7 @@ func (a *app) rootCommand() *cobra.Command {
 		a.switchCommand(),
 		a.removeCommand(),
 		a.listCommand(),
+		a.execCommand(),
 		a.projectCommand(),
 		a.shellCommand(),
 	)

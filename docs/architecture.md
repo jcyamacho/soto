@@ -58,6 +58,7 @@ This package holds the behavior of soto:
   the layout with the worktrees that Git reports.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
 - `PlanRemove` and `RemovePlan.Execute` implement `soto remove`.
+- `Target` and `Workspace.Exec` implement `soto exec`.
 
 ### `internal/cli`
 
@@ -239,47 +240,22 @@ on a real terminal has no automated test.
 
 ## Design decisions
 
-Each decision has its reason and the alternative that was rejected.
+The design decisions are recorded in [decisions](decisions/), one record for
+each decision, in the MADR 4.0.0 format:
 
-- **One concept, the project, with two forms.** The alternative was two
-  concepts, repositories and projects. With one concept there is one set of
-  ids and one set of commands. The setup of a repository is still defined
-  once, because a group lists the ids of repository projects.
-- **A central config directory, with one directory for each project.** A
-  configuration inside a directory that the user must enter cannot start a
-  workspace from another directory. A single config file was rejected because
-  soto would have to rewrite a file that the user also edits.
-- **Automatic registration in `create`.** With a required registration
-  command, the most basic command would fail the first time in every
-  repository. The registered data is the id and the path, so the user decides
-  nothing.
-- **Workspaces under one root, and not next to the repository.** A group
-  project has members in different places, so it has no natural location. One
-  root gives a path that anyone can compute.
-- **No database.** The layout and Git already hold the state. A database could
-  disagree with them after the user runs a git command directly.
-- **Links for the files of a group project.** A copy loses the edits when the
-  workspace is removed. Making the workspace directory a Git repository of its
-  own was also rejected: search tools skip the member directories when the
-  outer repository ignores them, and removing the outer worktree can delete a
-  member worktree.
-- **Each member is resolved separately, and `create` can run again.** The
-  alternative was to require the same state in every member. Real work starts
-  in one repository and grows, so that requirement fails often.
-- **Check first, and no automatic undo.** An undo is code that deletes, and it
-  can fail too. The check step prevents most failures, and a second run
-  repairs the rest.
-- **`remove` decides about branches without a question.** A question does not
-  work for an agent, and a group would ask once for each member.
-- **Setup scripts only from the config directory.** A script in the repository
-  would run code that arrived with a pull.
-- **The `-p` option for the project.** The alternatives were an address such
-  as `project:branch` and two positional arguments. The option is explicit,
-  and a person or an agent can guess it without reading the documentation.
-- **A shell function and a file for the change of directory.** A program
-  cannot change the directory of its parent shell. The file keeps standard
-  output free for the path, so the same command works with and without the
-  function.
+1. [Model repositories and groups as one concept, the project](decisions/0001-model-repositories-and-groups-as-one-concept-the-project.md)
+2. [Keep the configuration in a central directory with one directory per project](decisions/0002-keep-the-configuration-in-a-central-directory-with-one-directory-per-project.md)
+3. [Register the repository automatically in `create`](decisions/0003-register-the-repository-automatically-in-create.md)
+4. [Place all workspaces under one root](decisions/0004-place-all-workspaces-under-one-root.md)
+5. [Derive all state from the layout and Git](decisions/0005-derive-all-state-from-the-layout-and-git.md)
+6. [Link the shared files of a group project into its workspaces](decisions/0006-link-the-shared-files-of-a-group-project-into-its-workspaces.md)
+7. [Resolve each member separately and let `create` run again](decisions/0007-resolve-each-member-separately-and-let-create-run-again.md)
+8. [Check first, and do not undo a failed run](decisions/0008-check-first-and-do-not-undo-a-failed-run.md)
+9. [Let `remove` decide about branches without a question](decisions/0009-let-remove-decide-about-branches-without-a-question.md)
+10. [Run setup scripts only from the config directory](decisions/0010-run-setup-scripts-only-from-the-config-directory.md)
+11. [Select the project with the `-p` option](decisions/0011-select-the-project-with-the-p-option.md)
+12. [Change the directory with a shell function and a file](decisions/0012-change-the-directory-with-a-shell-function-and-a-file.md)
+13. [Run any command in a workspace with `soto exec`](decisions/0013-run-any-command-in-a-workspace-with-soto-exec.md)
 
 ## Scope and known limitations
 

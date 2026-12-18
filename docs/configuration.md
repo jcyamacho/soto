@@ -131,6 +131,9 @@ More rules:
 - soto sends the output of the script to standard error, because standard
   output of soto carries only the workspace path.
 - The script receives no input.
+- When soto receives an interrupt or a termination signal, it sends `SIGTERM`
+  to the running script and waits up to 5 seconds for it to end. After that
+  time soto kills the script.
 - If the file exists and is not executable, soto does not run it and reports
   `setup-failed` for that repository.
 - The script runs only for a worktree that soto creates in the same run. It
@@ -138,9 +141,9 @@ More rules:
 - A group project has no setup script of its own. soto runs the script of each
   member, one after another, in the order of `members`.
 
-soto runs only scripts from the config directory. soto never runs a script
-that comes from a repository, so pulling or cloning code cannot change what
-soto executes.
+soto runs setup scripts only from the config directory. soto never runs a
+script that comes from a repository on its own, so pulling or cloning code
+cannot change what soto executes.
 
 `soto project setup` creates the script from a template and opens it in an
 editor.

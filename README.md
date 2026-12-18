@@ -63,6 +63,7 @@ the destination path, so a script or an agent can run
 | `soto switch [<branch>]`                | Changes to a workspace, or opens a picker              |
 | `soto remove <branch>...`               | Removes workspaces, and branches that lose no change   |
 | `soto list`                             | Lists workspaces with their state                      |
+| `soto exec [<branch>] -- <command>`     | Runs a command in every worktree of a workspace        |
 | `soto project add [--id <id>] [<path>]` | Registers a repository project                         |
 | `soto project add --id <id> --member …` | Registers a group project                              |
 | `soto project list`                     | Lists the registered projects                          |
@@ -75,9 +76,10 @@ the registered repository that contains it. `soto create` also registers the
 current repository when no project has it.
 
 Standard output carries only the result that another program can use: the
-workspace path, or a table. Reports go to standard error. The exit code is 0
-on success, 1 when a check, a repository, or a setup script failed, and 2 when
-the command line is invalid.
+workspace path, a table, or the output of the command that `exec` runs.
+Reports go to standard error. The exit code is 0 on success, 1 when a check, a
+repository, a setup script, or a command failed, and 2 when the command line
+is invalid.
 
 ## Layout
 
@@ -145,8 +147,8 @@ variables `SOTO_PROJECT`, `SOTO_BRANCH`, `SOTO_SOURCE`, `SOTO_WORKTREE`, and
 `SOTO_WORKSPACE`. `soto project setup` creates the script from a template and
 opens it in `$VISUAL` or `$EDITOR`.
 
-soto runs only scripts from the config directory, never a script that comes
-from a repository.
+soto runs setup scripts only from the config directory, never a script that
+comes from a repository.
 
 ## Development
 

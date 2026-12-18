@@ -286,6 +286,19 @@ func TestCreateRunsSetupScript(t *testing.T) {
 	wantEqual(t, exists(filepath.Join(worktree, "setup.out")), false)
 }
 
+func TestCreateLetsInterruptedSetupScriptCleanUp(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "project", "add")
+	writeFile(t, filepath.Join(w.config, "projects", "api", "setup"), "#!/bin/sh\n"+waitForTerm+"\n", 0o755)
+	dir := w.workspace("api", "x")
+
+	res := w.interrupt(filepath.Join(dir, "ready"), api, "create", "x")
+
+	wantEqual(t, res.code, 1)
+	wantEqual(t, exists(filepath.Join(dir, "stopped")), true)
+}
+
 func TestCreateSetupScriptOptions(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")

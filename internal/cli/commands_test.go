@@ -324,4 +324,6 @@ func TestCompletions(t *testing.T) {
 	wantEqual(t, strings.Join(complete("switch", ""), " "), "with-workspace")
 	wantEqual(t, strings.Join(complete("remove", "with-workspace", ""), " "), "")
 	wantEqual(t, strings.Join(complete("list", "-p", ""), " "), "api")
+	wantEqual(t, strings.Join(complete("exec", ""), " "), "with-workspace")
+	wantEqual(t, strings.Join(complete("exec", "with-workspace", "--", ""), " "), "")
 }

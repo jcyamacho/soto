@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -455,7 +454,7 @@ func (p *CreatePlan) runSetup(ctx context.Context, stderr io.Writer, member memb
 		return fmt.Errorf("%s is not executable", script)
 	}
 
-	cmd := exec.CommandContext(ctx, script)
+	cmd := stoppable(ctx, script)
 	cmd.Dir = member.dir
 	cmd.Env = append(os.Environ(),
 		"SOTO_PROJECT="+member.repo.ID,

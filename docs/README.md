@@ -11,5 +11,6 @@ These documents describe how soto works and how its code is organized. The
 - [Commands](commands.md) describes what each command checks, changes, and
   prints, and lists the exit codes and the safety rules.
 - [Architecture](architecture.md) describes the packages, the Git commands
-  that soto runs, the tests, the release process, and the reasons for the main
-  design decisions.
+  that soto runs, the tests, and the release process.
+- [Decisions](decisions/) records each design decision with its context, the
+  options that were considered, and the reason for the choice.

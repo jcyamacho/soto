@@ -18,6 +18,12 @@ edit code, read the document that owns your change and follow it:
   to another package, add a dependency, or add tests. It owns the package
   responsibilities, the Git commands that soto runs with the errors they
   prevent, and the test approach.
+- `docs/decisions/` when you make or change a design decision. Each decision
+  has one record in the MADR 4.0.0 format, and `docs/architecture.md` lists
+  them. A decision comes before the documents and the code that follow from
+  it, and they can change without the decision changing. A record may
+  describe code patterns or structure, but never links to or names
+  `README.md`, `docs/`, or files of the code; those may link to records.
 
 ## Obligations
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jcyamacho/soto/internal/cli"
 )
@@ -60,6 +61,10 @@ type world struct {
 	pick   func(ctx context.Context, labels []string) (int, error)
 }
 
+// waitForTerm is a shell script that creates the file ready, waits, and
+// creates the file stopped when it receives SIGTERM.
+const waitForTerm = `trap 'touch stopped; exit 0' TERM; touch ready; while :; do sleep 0.05; done`
+
 type result struct {
 	stdout string
 	stderr string
@@ -85,17 +90,37 @@ func newWorld(t *testing.T) *world {
 func (w *world) run(dir string, args ...string) result {
 	w.t.Helper()
 
+	return w.runContext(w.t.Context(), dir, args...)
+}
+
+// runContext runs soto like run, until ctx is canceled.
+func (w *world) runContext(ctx context.Context, dir string, args ...string) result {
+	w.t.Helper()
+
 	var stdout, stderr bytes.Buffer
 
-	code := cli.Run(w.t.Context(), cli.Env{
-		Args:   args,
-		Stdin:  strings.NewReader(""),
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Getenv: func(key string) string { return w.env[key] },
-		Dir:    dir,
-		Home:   w.home,
-		Pick:   w.pick,
+	// A SOTO_* variable of the test process must not reach soto.
+	var environ []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "SOTO_") {
+			environ = append(environ, entry)
+		}
+	}
+
+	for key, value := range w.env {
+		environ = append(environ, key+"="+value)
+	}
+
+	code := cli.Run(ctx, cli.Env{
+		Args:    args,
+		Stdin:   strings.NewReader(""),
+		Stdout:  &stdout,
+		Stderr:  &stderr,
+		Getenv:  func(key string) string { return w.env[key] },
+		Environ: environ,
+		Dir:     dir,
+		Home:    w.home,
+		Pick:    w.pick,
 	})
 
 	return result{stdout: stdout.String(), stderr: stderr.String(), code: code}
@@ -247,6 +272,31 @@ func readFile(t *testing.T, path string) string {
 	}
 
 	return string(data)
+}
+
+// interrupt runs soto, cancels it as a signal does once the file ready
+// exists, and returns the result.
+func (w *world) interrupt(ready, dir string, args ...string) result {
+	w.t.Helper()
+
+	ctx, cancel := context.WithCancel(w.t.Context())
+	defer cancel()
+
+	done := make(chan result, 1)
+	go func() { done <- w.runContext(ctx, dir, args...) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for !exists(ready) {
+		if time.Now().After(deadline) {
+			w.t.Fatalf("%s was not created", ready)
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+
+	return <-done
 }
 
 func exists(path string) bool {
