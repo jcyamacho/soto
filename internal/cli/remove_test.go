@@ -283,3 +283,33 @@ func TestRemoveRefusesUntrackedFilesThatGitConfigHides(t *testing.T) {
 	wantContains(t, res.stderr, "uncommitted changes or untracked files")
 	wantEqual(t, exists(notes), true)
 }
+
+func TestRemoveKeepsUnpushedCommitsOfBranchWithUnrelatedHistory(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+	git(t, api, "switch", "--quiet", "--orphan", "pages")
+	commitFile(t, api, "index.html")
+	git(t, api, "switch", "--quiet", "main")
+	w.ok(api, "create", "pages")
+
+	res := w.ok(api, "remove", "pages")
+
+	wantContains(t, res.stderr, "api  removed  pages, branch kept (unmerged)")
+	wantEqual(t, hasBranch(api, "pages"), true)
+}
+
+func TestRemoveRefusesSubmodulesWithoutForce(t *testing.T) {
+	w := newWorld(t)
+	api, library := w.localRepo("api"), w.localRepo("library")
+	git(t, api, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library, "library")
+	git(t, api, "commit", "--quiet", "--message", "add library")
+	w.ok(api, "create", "x")
+	git(t, w.workspace("api", "x"), "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init")
+
+	res := w.fails(1, api, "remove", "x")
+	wantContains(t, res.stderr, "contains initialized submodules")
+	wantEqual(t, exists(w.workspace("api", "x")), true)
+
+	wantContains(t, w.ok(api, "remove", "--force", "x").stderr, "branch deleted")
+}

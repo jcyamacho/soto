@@ -42,6 +42,11 @@ type memberPlan struct {
 	base string
 	// start is the commit that base resolved to in the check step.
 	start string
+	// remote is the name of the remote, or empty when there is none.
+	remote string
+	// warning says that the result can be out of date. It is empty when
+	// there is nothing to warn about.
+	warning string
 }
 
 // CreatePlan is the result of a check step that found no problem.
@@ -121,6 +126,8 @@ func checkMember(ctx context.Context, repo config.Project, dir string, opts Crea
 		errs = append(errs, err)
 	}
 
+	plan.remote = remote.name
+
 	exists, err := checkDestination(worktrees, repo, dir, opts.Branch)
 	if err != nil {
 		errs = append(errs, err)
@@ -147,7 +154,20 @@ func checkMember(ctx context.Context, repo config.Project, dir string, opts Crea
 		}
 	}
 
-	return plan, errs
+	if remote.unreachable == nil {
+		return plan, errs
+	}
+
+	// The failed contact can be the reason for the other failed checks.
+	if len(errs) > 0 {
+		return plan, append([]error{remote.unreachable}, errs...)
+	}
+
+	if plan.action == actionTracked || plan.action == actionCreated {
+		plan.warning = remote.warning()
+	}
+
+	return plan, nil
 }
 
 // sourceWorktrees lists the worktrees of the source repository after it made
@@ -177,7 +197,14 @@ func sourceWorktrees(ctx context.Context, repo config.Project) ([]git.Worktree, 
 // remoteState is what soto knows about the remote of a repository after the
 // fetch, or from the local records when soto does not contact the remote.
 type remoteState struct {
-	configured    bool
+	// name is empty when the repository has no remote.
+	name string
+	// empty is true when the remote has no branch as far as soto knows. The
+	// repository then works like one without a remote.
+	empty bool
+	// unreachable is the reason why the remote gave no answer. The state then
+	// comes from the local records.
+	unreachable   error
 	hasBranch     bool
 	defaultBranch string
 	// baseMissing is true when the remote answered that it does not have the
@@ -185,51 +212,86 @@ type remoteState struct {
 	baseMissing bool
 }
 
+func (s remoteState) warning() string {
+	// Git explains the failure in the first lines, and gives general advice
+	// after an empty line.
+	reason, _, _ := strings.Cut(s.unreachable.Error(), "\n\n")
+
+	return strings.ReplaceAll(reason, "\n", "; ") + "; soto continues with what Git has locally, which can be out of date"
+}
+
 func inspectRemote(ctx context.Context, r git.Repo, repo config.Project, opts CreateOptions) (remoteState, error) {
-	configured, err := r.HasRemote(ctx, repo.Remote)
-	if err != nil || !configured {
+	name, err := Remote(ctx, repo)
+	if err != nil || name == "" {
 		return remoteState{}, err
 	}
 
-	var contactErr error
-
-	if !opts.NoFetch {
-		state, err := fetchRemote(ctx, r, repo, opts)
-		if err == nil {
-			return state, nil
-		}
-
-		// The local records still let the other checks run, so that one run
-		// reports every failed check.
-		contactErr = err
+	if opts.NoFetch {
+		return recordedState(ctx, r, name, opts.Branch)
 	}
 
-	state := remoteState{configured: true}
-	state.hasBranch, _ = r.RefExists(ctx, git.RemoteRef(repo.Remote, opts.Branch))
-	state.defaultBranch, _ = r.RemoteDefaultBranch(ctx, repo.Remote)
-
-	return state, contactErr
-}
-
-func fetchRemote(ctx context.Context, r git.Repo, repo config.Project, opts CreateOptions) (remoteState, error) {
-	base, baseIsDefault := remoteBaseBranch(repo, opts.Base)
-
 	query := []string{opts.Branch}
-	if base != "" {
+	if base, _ := remoteBaseBranch(name, repo.Base, opts.Base); base != "" {
 		query = append(query, base)
 	}
 
-	info, err := r.LsRemote(ctx, repo.Remote, query...)
-	if err != nil {
-		return remoteState{}, fmt.Errorf("cannot reach remote %q: %w", repo.Remote, err)
+	info, contactErr := r.LsRemote(ctx, name, query...)
+	if contactErr != nil {
+		state, err := recordedState(ctx, r, name, opts.Branch)
+		state.unreachable = fmt.Errorf("cannot reach remote %q: %w", name, contactErr)
+
+		return state, err
 	}
 
+	state, err := fetchRemote(ctx, r, name, info, repo, opts)
+	if err != nil {
+		// The local records still let the other checks run, so that one run
+		// reports every failed check.
+		state, _ = recordedState(ctx, r, name, opts.Branch)
+	}
+
+	return state, err
+}
+
+// recordedState returns what Git knows locally about the remote.
+func recordedState(ctx context.Context, r git.Repo, name, branch string) (remoteState, error) {
+	state := remoteState{name: name}
+
+	var err error
+
+	state.empty, err = neverContacted(ctx, r, name)
+	if err != nil {
+		return state, err
+	}
+
+	state.hasBranch, err = r.RefExists(ctx, git.RemoteRef(name, branch))
+	state.defaultBranch, _ = r.RemoteDefaultBranch(ctx, name)
+
+	return state, err
+}
+
+// fetchRemote fetches the branches that create needs. info is the answer of
+// the remote.
+func fetchRemote(ctx context.Context, r git.Repo, name string, info git.RemoteInfo, repo config.Project, opts CreateOptions) (remoteState, error) {
 	state := remoteState{
-		configured:    true,
+		name:          name,
 		hasBranch:     info.Branches[opts.Branch],
 		defaultBranch: info.DefaultBranch,
-		baseMissing:   repo.Base != "" && base == repo.Base && !info.Branches[base],
 	}
+
+	if info.DefaultBranch == "" {
+		hasBranches, err := r.RemoteHasBranches(ctx, name)
+		if err != nil {
+			return remoteState{}, fmt.Errorf("cannot read the branches of remote %q: %w", name, err)
+		}
+
+		if !hasBranches {
+			return remoteState{name: name, empty: true}, nil
+		}
+	}
+
+	base, baseIsDefault := remoteBaseBranch(name, repo.Base, opts.Base)
+	state.baseMissing = opts.Base == "" && repo.Base != "" && !info.Branches[repo.Base]
 
 	if baseIsDefault {
 		base = info.DefaultBranch
@@ -243,11 +305,11 @@ func fetchRemote(ctx context.Context, r git.Repo, repo config.Project, opts Crea
 		fetch = append(fetch, opts.Branch)
 	}
 
-	if err := r.Fetch(ctx, repo.Remote, fetch...); err != nil {
-		return remoteState{}, fmt.Errorf("cannot fetch from remote %q: %w", repo.Remote, err)
+	if err := r.Fetch(ctx, name, fetch...); err != nil {
+		return remoteState{}, fmt.Errorf("cannot fetch from remote %q: %w", name, err)
 	}
 
-	recorded, _ := r.RemoteDefaultBranch(ctx, repo.Remote)
+	recorded, _ := r.RemoteDefaultBranch(ctx, name)
 
 	if state.defaultBranch == "" {
 		state.defaultBranch = recorded
@@ -258,8 +320,8 @@ func fetchRemote(ctx context.Context, r git.Repo, repo config.Project, opts Crea
 	// remove does not contact the remote, so it needs this record to know the
 	// base branch. A project with the key base does not need it.
 	if repo.Base == "" && state.defaultBranch != recorded {
-		if err := recordDefaultBranch(ctx, r, repo.Remote, state.defaultBranch); err != nil {
-			return remoteState{}, fmt.Errorf("cannot record the default branch of remote %q: %w", repo.Remote, err)
+		if err := recordDefaultBranch(ctx, r, name, state.defaultBranch); err != nil {
+			return remoteState{}, fmt.Errorf("cannot record the default branch of remote %q: %w", name, err)
 		}
 	}
 
@@ -281,16 +343,16 @@ func recordDefaultBranch(ctx context.Context, r git.Repo, remote, branch string)
 // branch names. isDefault is true when the base is the default branch of the
 // remote, which only the remote can name. The result is empty when the base
 // is a ref that is not a branch on the remote, such as a tag or a commit.
-func remoteBaseBranch(repo config.Project, baseOption string) (branch string, isDefault bool) {
+func remoteBaseBranch(remote, configuredBase, baseOption string) (branch string, isDefault bool) {
 	if baseOption != "" {
-		if branch, ok := strings.CutPrefix(baseOption, repo.Remote+"/"); ok {
+		if branch, ok := strings.CutPrefix(baseOption, remote+"/"); ok {
 			return branch, false
 		}
 
 		return "", false
 	}
 
-	return repo.Base, repo.Base == ""
+	return configuredBase, configuredBase == ""
 }
 
 // checkDestination reports whether the worktree of the branch already exists
@@ -337,8 +399,8 @@ func checkDestination(worktrees []git.Worktree, repo config.Project, dir, branch
 func resolveBase(ctx context.Context, r git.Repo, repo config.Project, baseOption string, remote remoteState) (name, commit string, err error) {
 	hint := fmt.Sprintf("set base in %s or pass --base", repo.File())
 
-	if baseOption == "" && remote.baseMissing {
-		return "", "", fmt.Errorf("the base branch %q does not exist on the remote %q; %s", repo.Base, repo.Remote, hint)
+	if remote.baseMissing {
+		return "", "", fmt.Errorf("the base branch %q does not exist on the remote %q; %s", repo.Base, remote.name, hint)
 	}
 
 	name, ref := baseRef(ctx, r, repo, baseOption, remote)
@@ -368,7 +430,7 @@ func baseRef(ctx context.Context, r git.Repo, repo config.Project, baseOption st
 
 	branch := repo.Base
 
-	if !remote.configured {
+	if remote.name == "" || remote.empty {
 		if branch == "" {
 			branch, _ = r.CurrentBranch(ctx)
 		}
@@ -385,7 +447,7 @@ func baseRef(ctx context.Context, r git.Repo, repo config.Project, baseOption st
 		return "", ""
 	}
 
-	return repo.Remote + "/" + branch, git.RemoteRef(repo.Remote, branch)
+	return remote.name + "/" + branch, git.RemoteRef(remote.name, branch)
 }
 
 // Execute creates the worktrees, links the files of a group project, and runs
@@ -400,6 +462,12 @@ func (p *CreatePlan) Execute(ctx context.Context, stderr io.Writer, skipSetup bo
 	parent := filepath.Dir(p.Dir)
 	if p.project.IsGroup() {
 		parent = p.Dir
+	}
+
+	for _, member := range p.members {
+		if member.warning != "" {
+			rep.notef("warning: %s: %s", member.repo.ID, member.warning)
+		}
 	}
 
 	mkdirErr := os.MkdirAll(parent, 0o755)
@@ -471,7 +539,7 @@ func (p *CreatePlan) addWorktree(ctx context.Context, member memberPlan) error {
 	case actionReused:
 		return r.AddWorktree(ctx, member.dir, p.branch)
 	case actionTracked:
-		return r.AddTrackingWorktree(ctx, member.dir, p.branch, member.repo.Remote)
+		return r.AddTrackingWorktree(ctx, member.dir, p.branch, member.remote)
 	default:
 		// The commit from the check step is the start point, so Git cannot
 		// read the base as a name that exists only on the remote and check
@@ -483,7 +551,7 @@ func (p *CreatePlan) addWorktree(ctx context.Context, member memberPlan) error {
 func (p *CreatePlan) describe(member memberPlan) string {
 	switch member.action {
 	case actionTracked:
-		return fmt.Sprintf("%s from %s/%s", p.branch, member.repo.Remote, p.branch)
+		return fmt.Sprintf("%s from %s/%s", p.branch, member.remote, p.branch)
 	case actionCreated:
 		return fmt.Sprintf("%s from %s", p.branch, member.base)
 	default:

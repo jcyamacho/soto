@@ -53,7 +53,7 @@ A repository project:
 path = "~/code/api"
 
 # Optional
-remote = "origin"           # remote that soto fetches from. Default: "origin"
+remote = "origin"           # remote that soto fetches from. Default: see below
 base = "main"               # base for new branches. Default: remote's default
 workspace_root = "~/work"   # where soto creates the workspaces of this project
 ```
@@ -76,10 +76,13 @@ Rules:
 - `workspace_root` replaces the global workspace root for that project only.
 - `path` and `workspace_root` must be absolute or start with `~`. A relative
   path is an error.
+- `remote` is the name of a remote of the repository. Without it, soto uses
+  `origin`, or the only remote when no remote is named `origin`. With several
+  remotes and no `origin`, `soto create` fails and asks for this key.
 - `base` is the name of a branch on the remote, without the remote name.
   Without it, a new branch starts from the default branch of the remote. In a
-  repository that has no remote with the configured name, `base` is the name
-  of a local branch, and its default is the branch that is checked out in the
+  repository that [uses no remote](commands.md#the-remote-of-a-repository),
+  `base` is the name of a local branch, and its default is the branch that is checked out in the
   source repository. `soto create` fails when it needs the base and the remote
   no longer has that branch.
 - `members` must contain at least one id, and no id twice. The order of

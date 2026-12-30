@@ -53,6 +53,7 @@ This package holds the behavior of soto:
 
 - `Select` picks the project from the `-p` option or from the current
   directory.
+- `Remote` chooses the remote of a repository.
 - `Dir` and `DirName` compute the workspace layout.
 - `Find` and `List` find workspaces on disk. They compare the directories of
   the layout with the worktrees that Git reports.
@@ -98,6 +99,8 @@ soto runs these git commands:
 - Find the common directory:
   `git rev-parse --path-format=absolute --git-common-dir`
 - Ask the remote: `git ls-remote --symref <remote> HEAD refs/heads/<branch>`
+- Ask a remote that reports no default branch whether it has any branch:
+  `git ls-remote --heads <remote>`
 - Fetch branches: `git fetch --quiet <remote> <branch>...`
 - Read the recorded default branch:
   `git symbolic-ref refs/remotes/<remote>/HEAD`
@@ -110,9 +113,12 @@ soto runs these git commands:
   `git branch --set-upstream-to=refs/remotes/<remote>/<branch> <branch>`
 - Add a new branch: `git worktree add --no-track -b <branch> <dir> <commit>`
 - Detect changes: `git status --porcelain --untracked-files=normal`
+- Find the repositories of submodules: `git rev-parse --git-path modules`
 - Remove a worktree: `git worktree remove [--force] <dir>`
 - Test whether a branch is reachable:
   `git merge-base --is-ancestor <branch> <target>`
+- Test whether two branches have a commit in common:
+  `git merge-base <base> <branch>`
 - Test whether a merge adds a change:
   `git merge-tree --write-tree <base> <branch>`
 - Delete a branch: `git branch -D <branch>`
@@ -137,11 +143,16 @@ These details prevent errors that are easy to make:
   again.
 - **The default branch of the remote.** The local record is the ref
   `refs/remotes/<remote>/HEAD`, which can be missing or out of date. soto uses
-  it only with `--no-fetch`, when the remote reports no default branch, and in
-  `remove`, which never contacts the remote. `create` updates the record when
+  it only with `--no-fetch`, when the remote gives no answer or reports no
+  default branch, and in `remove`, which never contacts the remote. `create` updates the record when
   the remote reports another default branch, so that `remove` can protect the
   base branch. Git does not always create the record, for example after
   `git remote add` and `git push`.
+- **A remote that gives no answer.** A host behind a firewall or a VPN can
+  leave `git ls-remote` waiting for minutes. soto stops it after 30 seconds,
+  which leaves time to unlock an SSH key. A program that git started, such as
+  `ssh`, can keep the output open after git ends, so soto waits at most one
+  more second for the output.
 - **Commands at the same time.** Git fails with `cannot lock ref` when another
   process updates the same remote-tracking ref during a fetch. soto tries a
   failed fetch again, up to three attempts in total. Git also fails at once
@@ -278,6 +289,7 @@ each decision, in the MADR 4.0.0 format:
 11. [Select the project with the `-p` option](decisions/0011-select-the-project-with-the-p-option.md)
 12. [Change the directory with a shell function and a file](decisions/0012-change-the-directory-with-a-shell-function-and-a-file.md)
 13. [Run any command in a workspace with `soto exec`](decisions/0013-run-any-command-in-a-workspace-with-soto-exec.md)
+14. [Continue with the local state when the remote cannot be reached](decisions/0014-continue-with-the-local-state-when-the-remote-cannot-be-reached.md)
 
 ## Scope and known limitations
 

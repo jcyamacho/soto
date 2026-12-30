@@ -6,9 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 )
@@ -67,8 +67,12 @@ func run(ctx context.Context, dir string, readOnly bool, args ...string) (string
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// A program that git started, such as ssh, can keep the output open after
+	// git ended or was killed. Without a limit, Run would wait for it.
+	cmd.WaitDelay = time.Second
 
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", &Error{Args: args, Stderr: stderr.String(), Err: err}
 	}
 
@@ -181,14 +185,35 @@ func (r Repo) Worktrees(ctx context.Context) ([]Worktree, error) {
 	return worktrees, nil
 }
 
-// HasRemote reports whether the repository has a remote with that name.
-func (r Repo) HasRemote(ctx context.Context, remote string) (bool, error) {
+// Remotes returns the names of the remotes of the repository.
+func (r Repo) Remotes(ctx context.Context) ([]string, error) {
 	out, err := r.read(ctx, "remote")
-	if err != nil {
-		return false, err
+
+	return strings.Fields(out), err
+}
+
+// remoteTimeout limits how long soto waits for the answer of a remote. An
+// unreachable host, for example behind a VPN, can give no error for minutes.
+// The limit leaves time to unlock an SSH key.
+const remoteTimeout = 30 * time.Second
+
+func (r Repo) readRemote(ctx context.Context, args ...string) (string, error) {
+	limited, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+
+	out, err := r.read(limited, args...)
+	if err != nil && ctx.Err() == nil && limited.Err() != nil {
+		return "", &Error{Args: args, Err: fmt.Errorf("no answer after %s", remoteTimeout)}
 	}
 
-	return slices.Contains(strings.Split(out, "\n"), remote), nil
+	return out, err
+}
+
+// RemoteHasBranches asks the remote whether it has any branch.
+func (r Repo) RemoteHasBranches(ctx context.Context, remote string) (bool, error) {
+	out, err := r.readRemote(ctx, "ls-remote", "--heads", remote)
+
+	return out != "", err
 }
 
 // LsRemote asks the remote for its default branch and for which of the given
@@ -199,7 +224,7 @@ func (r Repo) LsRemote(ctx context.Context, remote string, branches ...string) (
 		args = append(args, "refs/heads/"+branch)
 	}
 
-	out, err := r.read(ctx, args...)
+	out, err := r.readRemote(ctx, args...)
 	if err != nil {
 		return RemoteInfo{}, err
 	}
@@ -381,6 +406,23 @@ func (r Repo) IsDirty(ctx context.Context) (bool, error) {
 	return out != "", err
 }
 
+// HasSubmodules reports whether the worktree at Dir has initialized
+// submodules. Git keeps their repositories in the Git directory of the
+// worktree, and deletes them together with the worktree.
+func (r Repo) HasSubmodules(ctx context.Context) (bool, error) {
+	dir, err := r.read(ctx, "rev-parse", "--path-format=absolute", "--git-path", "modules")
+	if err != nil {
+		return false, err
+	}
+
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	return len(entries) > 0, err
+}
+
 // DeleteBranch deletes a local branch, also when it has unmerged commits.
 func (r Repo) DeleteBranch(ctx context.Context, branch string) error {
 	_, err := r.write(ctx, "branch", "-D", branch)
@@ -407,6 +449,14 @@ func (r Repo) Upstream(ctx context.Context, branch string) (string, bool) {
 // content of base unchanged. That is the case for a branch whose changes
 // reached base through a squash or a rebase.
 func (r Repo) MergeAddsNothing(ctx context.Context, base, branch string) (bool, error) {
+	// Git refuses to merge histories that have no commit in common.
+	_, err := r.read(ctx, "merge-base", base, branch)
+
+	related, err := answer(err)
+	if err != nil || !related {
+		return false, err
+	}
+
 	out, err := r.read(ctx, "merge-tree", "--write-tree", base, branch)
 
 	// Exit code 1 means that the merge has conflicts.

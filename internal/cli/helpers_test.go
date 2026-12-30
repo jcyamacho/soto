@@ -179,6 +179,15 @@ func (w *world) remote(name string) string {
 	return dir
 }
 
+// goOffline makes every remote unreachable.
+func (w *world) goOffline() {
+	w.t.Helper()
+
+	if err := os.RemoveAll(filepath.Join(w.home, "remotes")); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // push adds a commit that creates file to a branch of a remote. A new branch
 // starts from main.
 func (w *world) push(remote, branch, file string) {

@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -35,7 +34,9 @@ type Project struct {
 	// Dir is the directory of the project in the config directory.
 	Dir string
 	// Path is the source repository of a repository project.
-	Path   string
+	Path string
+	// Remote is the name of the remote that soto fetches from. It is empty
+	// when the project does not set it.
 	Remote string
 	// Base is the branch that new branches start from. It is a branch on the
 	// remote, or a local branch when the repository has no remote. It is empty
@@ -252,7 +253,7 @@ func (c *Config) applyFile(p Project, file projectFile) (Project, error) {
 	}
 
 	p.Path = path
-	p.Remote = cmp.Or(file.Remote, "origin")
+	p.Remote = file.Remote
 	p.Base = file.Base
 
 	return p, nil
@@ -282,7 +283,6 @@ func (c *Config) AddRepository(id, path string) (Project, error) {
 
 	p := c.newProject(id)
 	p.Path = path
-	p.Remote = "origin"
 
 	return p, nil
 }

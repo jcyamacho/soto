@@ -371,18 +371,106 @@ func TestCreateNoFetchUsesLocalRemoteState(t *testing.T) {
 	wantEqual(t, exists(w.workspace("api", "x", "later.txt")), false)
 }
 
-func TestCreateFailsWhenRemoteIsUnreachable(t *testing.T) {
+func TestCreateUsesLocalStateWhenRemoteIsUnreachable(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	w.push(remote, "shared", "shared.txt")
+	api := w.clone(remote, "code/api")
+	w.goOffline()
+
+	res := w.ok(api, "create", "x")
+	wantContains(t, res.stderr, `warning: api: cannot reach remote "origin"`)
+	wantContains(t, res.stderr, "api  created  x from origin/main")
+
+	res = w.ok(api, "create", "shared")
+	wantContains(t, res.stderr, "warning: api: ")
+	wantContains(t, res.stderr, "api  tracked  shared from origin/shared")
+
+	// The remote has no part in these cases, so soto gives no warning.
+	wantEqual(t, w.ok(api, "create", "x").stderr, "api  exists   x\n")
+	wantEqual(t, w.ok(api, "create", "--no-fetch", "y").stderr, "api  created  y from origin/main\n")
+
+	wantContains(t, w.ok(api, "remove", "x").stderr, "branch deleted")
+}
+
+func TestCreateReportsUnreachableRemoteWithOtherFailedChecks(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
-	if err := os.RemoveAll(filepath.Join(w.home, "remotes")); err != nil {
+	git(t, api, "remote", "set-head", "origin", "--delete")
+	w.goOffline()
+
+	res := w.fails(1, api, "create", "x")
+
+	wantContains(t, res.stderr, `cannot reach remote "origin"`)
+	wantContains(t, res.stderr, "cannot determine the base of the new branch")
+	wantEqual(t, hasBranch(api, "x"), false)
+}
+
+func TestCreateInGroupWithOneUnreachableRemote(t *testing.T) {
+	w := newWorld(t)
+	api, web, tools := w.repo("api"), w.repo("web"), w.localRepo("tools")
+	w.group("checkout", api, web, tools)
+
+	if err := os.RemoveAll(filepath.Join(w.home, "remotes", "web.git")); err != nil {
 		t.Fatal(err)
 	}
 
-	res := w.fails(1, api, "create", "x")
-	wantContains(t, res.stderr, `cannot reach remote "origin"`)
-	wantEqual(t, hasBranch(api, "x"), false)
+	res := w.ok(w.home, "create", "-p", "checkout", "x")
 
-	w.ok(api, "create", "--no-fetch", "x")
+	wantContains(t, res.stderr, "warning: web: ")
+	wantEqual(t, strings.Count(res.stderr, "warning"), 1)
+	wantContains(t, res.stderr, "api    created  x from origin/main")
+	wantContains(t, res.stderr, "web    created  x from origin/main")
+	wantContains(t, res.stderr, "tools  created  x from main")
+}
+
+func TestCreateUsesTheOnlyRemoteWhateverItsName(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api", "--origin", "github")
+	w.push(remote, "main", "new.txt")
+	w.push(remote, "shared", "shared.txt")
+
+	wantContains(t, w.ok(api, "create", "x").stderr, "api  created  x from github/main")
+	wantEqual(t, exists(w.workspace("api", "x", "new.txt")), true)
+	wantContains(t, w.ok(api, "create", "shared").stderr, "api  tracked  shared from github/shared")
+	wantContains(t, w.ok(api, "remove", "x").stderr, "branch deleted")
+}
+
+func TestCreateAsksForRemoteWhenSeveralCouldBeMeant(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api", "--origin", "github")
+	git(t, api, "remote", "add", "gitlab", remote)
+
+	res := w.fails(1, api, "create", "x")
+	wantContains(t, res.stderr, "none of the remotes github, gitlab is named origin; set remote in ")
+
+	file := filepath.Join(w.config, "projects", "api", "project.toml")
+	writeFile(t, file, readFile(t, file)+"remote = \"github\"\n", 0o644)
+	wantContains(t, w.ok(api, "create", "x").stderr, "x from github/main")
+
+	git(t, api, "remote", "add", "origin", remote)
+	writeFile(t, file, fmt.Sprintf("path = %q\n", api), 0o644)
+	wantContains(t, w.ok(api, "create", "y").stderr, "y from origin/main")
+}
+
+func TestCreateBeforeTheFirstPush(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	remote := filepath.Join(w.home, "remotes", "local.git")
+	git(t, w.home, "init", "--quiet", "--bare", remote)
+	git(t, local, "remote", "add", "origin", remote)
+
+	wantContains(t, w.ok(local, "create", "x").stderr, "local  created  x from main")
+	wantContains(t, w.ok(local, "create", "--no-fetch", "y").stderr, "local  created  y from main")
+	wantContains(t, w.ok(local, "remove", "x").stderr, "branch deleted")
+
+	w.setBase("local", local, "main")
+	wantContains(t, w.ok(local, "create", "z").stderr, "local  created  z from main")
+
+	git(t, local, "push", "--quiet", "origin", "main")
+	wantContains(t, w.ok(local, "create", "after").stderr, "local  created  after from origin/main")
 }
 
 func TestCreateRejectsInvalidBranchName(t *testing.T) {

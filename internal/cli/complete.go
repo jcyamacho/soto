@@ -99,7 +99,12 @@ func repositoryBranches(ctx context.Context, projects config.Projects, p config.
 
 	var all []string
 	for _, repo := range repos {
-		local, onRemote, err := git.Repo{Dir: repo.Path}.Branches(ctx, repo.Remote)
+		remote, err := workspace.Remote(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+
+		local, onRemote, err := git.Repo{Dir: repo.Path}.Branches(ctx, remote)
 		if err != nil {
 			return nil, err
 		}

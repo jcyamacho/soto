@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -118,6 +119,15 @@ func checkRemoval(ctx context.Context, ws Workspace, cwd string, force bool) (re
 
 		if dirty && !force {
 			errs = append(errs, fmt.Errorf("the worktree %s has uncommitted changes or untracked files; pass --force to discard them", member.Dir))
+		}
+
+		hasSubmodules, err := git.Repo{Dir: member.Dir}.HasSubmodules(ctx)
+		if err != nil {
+			errs = append(errs, err)
+		}
+
+		if hasSubmodules && !force {
+			errs = append(errs, fmt.Errorf("the worktree %s contains initialized submodules, whose unpushed commits would be lost; pass --force to remove it", member.Dir))
 		}
 	}
 
@@ -271,42 +281,55 @@ func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch s
 }
 
 // baseBranch is the branch that remove compares a branch with. It is empty
-// when a repository without a remote has a detached HEAD and no key base.
+// when a repository that uses no remote has a detached HEAD and no key base.
 type baseBranch struct {
 	branch string
-	// ref is the full ref name. It is a local branch when the repository has
+	// ref is the full ref name. It is a local branch when the repository uses
 	// no remote.
 	ref string
-	// unknown is true when the repository has a remote and nothing names its
+	// unknown is true when the repository uses a remote and nothing names its
 	// default branch, so any branch can be the base branch.
 	unknown bool
 }
 
 func findBase(ctx context.Context, r git.Repo, repo config.Project) (baseBranch, error) {
-	hasRemote, err := r.HasRemote(ctx, repo.Remote)
+	remote, err := Remote(ctx, repo)
+	if errors.Is(err, errAmbiguousRemote) {
+		return baseBranch{unknown: true}, nil
+	}
 	if err != nil {
 		return baseBranch{}, err
+	}
+
+	useRemote := remote != ""
+	if useRemote {
+		unused, err := neverContacted(ctx, r, remote)
+		if err != nil {
+			return baseBranch{}, err
+		}
+
+		useRemote = !unused
 	}
 
 	branch := repo.Base
 
 	switch {
 	case branch != "":
-	case hasRemote:
-		branch, _ = r.RemoteDefaultBranch(ctx, repo.Remote)
+	case useRemote:
+		branch, _ = r.RemoteDefaultBranch(ctx, remote)
 	default:
 		branch, _ = r.CurrentBranch(ctx)
 	}
 
 	if branch == "" {
-		return baseBranch{unknown: hasRemote}, nil
+		return baseBranch{unknown: useRemote}, nil
 	}
 
-	if !hasRemote {
+	if !useRemote {
 		return baseBranch{branch: branch, ref: git.LocalRef(branch)}, nil
 	}
 
-	return baseBranch{branch: branch, ref: git.RemoteRef(repo.Remote, branch)}, nil
+	return baseBranch{branch: branch, ref: git.RemoteRef(remote, branch)}, nil
 }
 
 // branchIsMerged reports whether deleting the local branch loses no change:

@@ -44,9 +44,9 @@ is a valid Git branch name. Then, for each repository, it checks all of these
 conditions:
 
 - The project path exists and is the main worktree of a Git repository.
-- soto can reach the remote. soto asks the remote whether the branch exists
-  there and what the default branch is. Then it fetches the base branch and,
-  if the remote has it, the branch.
+- The fetch works. soto asks the remote whether the branch exists there and
+  what the default branch is. Then it fetches the base branch and, if the
+  remote has it, the branch.
 - The remote has the branch that the `base` key names, when the repository
   needs a new branch and `--base` is not given.
 - The destination directory is free, or it already is the worktree of the
@@ -66,13 +66,30 @@ Several `create` commands can run at the same time in one repository. When a
 fetch or a change of the Git settings collides with another process, soto
 tries it again.
 
-`--no-fetch` skips all contact with the remote, so that `create` works without
-a network connection. soto then uses the remote state that Git already has
-locally. With this option, a new branch can start from a base that is out of
-date.
+#### Without a connection
 
-If a repository has no remote with the configured name, soto does not fetch
-for that repository.
+When the remote cannot be reached, or gives no answer in 30 seconds, soto uses
+the remote state that Git already has locally. `create` still succeeds, and
+prints a warning for each repository whose new branch depends on that state:
+the base can be out of date, and soto cannot see a branch that somebody else
+pushed. If another check fails too, soto also reports the failed contact.
+
+`--no-fetch` skips all contact with the remote. soto then uses the same local
+state at once, and prints no warning.
+
+#### The remote of a repository
+
+soto uses the remote that the `remote` key names. Without the key, soto uses
+`origin`, or the only remote when no remote is named `origin`. With several
+remotes and no `origin`, `create` fails and asks for the key.
+
+A repository uses no remote in these cases, and soto then works only with its
+local branches:
+
+- It has no remote, or no remote with the name in the `remote` key.
+- The remote has no branch yet, for example before the first push. Without a
+  connection, soto decides this from Git: the remote has no branch when Git
+  has none of its branches locally.
 
 ### Step 2: create
 
@@ -99,15 +116,13 @@ soto uses the first of these that applies:
    local branch. For a group project, the ref must resolve in every member
    that needs a new branch.
 2. The `base` key of the project. It names the branch `<remote>/<base>`, or
-   the local branch `<base>` in a repository with no remote.
+   the local branch `<base>` in a repository that uses no remote.
 3. `<remote>/<default>`, where `<default>` is the default branch of the
-   remote. soto asks the remote for it. With `--no-fetch`, or if the remote
-   has no default branch, soto uses the default branch that Git recorded
-   locally for the remote.
-4. For a repository with no remote: the branch that is checked out in the
+   remote. soto asks the remote for it. With `--no-fetch`, without a
+   connection, or if the remote has no default branch, soto uses the default
+   branch that Git recorded locally for the remote.
+4. For a repository that uses no remote: the branch that is checked out in the
    source repository.
-
-A repository has no remote here when no remote has the configured name.
 
 If none applies, the check step fails and tells the user to set `base` or to
 pass `--base`. soto does not guess a branch name.
@@ -182,14 +197,16 @@ nothing, in these cases:
 - A workspace does not exist.
 - The current directory is inside a workspace.
 - A worktree of a workspace has uncommitted changes or untracked files.
+- A worktree of a workspace contains initialized submodules. Git deletes their
+  repositories together with the worktree, so unpushed commits would be lost.
 - A member worktree of a group workspace is on another branch than the
   workspace.
 - The workspace directory of a group project contains files that soto did not
   create. soto created the member worktrees and the links to the entries of
   the `files` directory.
 
-`--force` allows removal in the last three cases. soto then discards the
-changes and the other files. `--force` does not change the first two cases.
+`--force` allows removal in the last four cases. soto then discards the
+changes, the submodules, and the other files. `--force` does not change the first two cases.
 
 ### Step 2: remove
 
@@ -212,6 +229,7 @@ would be lost. That is the case when one of these conditions is true:
 - Merging the branch into the base branch would add no change.
   This condition detects a branch that was merged by squash or by rebase. In
   that case the commits differ, but the base branch already has their content.
+  A branch that has no commit in common with the base branch never meets it.
 
 In any other case soto keeps the branch.
 
@@ -219,15 +237,15 @@ The base branch here is `<remote>/<base>`, or the default branch that Git
 recorded locally for the remote. `remove` does not fetch. It decides from the
 remote state that Git already has locally.
 
-In a repository that has no remote with the configured name, the base branch
-is the local branch `<base>`. Without the `base` key, it is the branch that is
+In a repository that uses no remote, the base branch is the local branch
+`<base>`. `remove` decides from Git alone whether the remote has branches. Without the `base` key, it is the branch that is
 checked out in the source repository. If the source repository has a detached
 HEAD, there is no base branch, and soto checks only the upstream.
 
-In a repository that has the remote, the base branch is unknown when the
+In a repository that uses a remote, the base branch is unknown when the
 project has no `base` key and Git has no record of the default branch. This
-can happen, for example, when every `create` used `--no-fetch`. soto then
-keeps the branch, because it could be the base branch. To let soto decide, set
+can happen, for example, when no `create` reached the remote since the first
+push. soto then keeps the branch, because it could be the base branch. To let soto decide, set
 `base` or run `git remote set-head <remote> --auto`.
 
 The options change this behavior:

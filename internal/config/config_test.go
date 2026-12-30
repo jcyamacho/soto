@@ -160,7 +160,7 @@ func TestLoadProjects(t *testing.T) {
 	}
 
 	api, _ := projects.Find("api")
-	if api.Err != nil || api.Path != "/home/me/code/api" || api.Remote != "origin" || api.WorkspacesDir() != "/home/me/work/api" {
+	if api.Err != nil || api.Path != "/home/me/code/api" || api.WorkspacesDir() != "/home/me/work/api" {
 		t.Errorf("unexpected repository project: %+v", api)
 	}
 
