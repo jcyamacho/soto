@@ -18,12 +18,12 @@ internal/
   git/                   one function for each git command that soto runs
 ```
 
-Each package depends only on the packages below it in this list. The linter
-enforces the import rules of `workspace`, `config`, and `git` with depguard.
+Each package depends only on packages below it in this list, and `cli` does not
+use `git` directly. The linter enforces these rules with depguard.
 
 ### `internal/git`
 
-`git.Repo` runs git in one directory. Each method runs one git command and
+`git.Repo` runs git in one directory. Each method performs one operation and
 returns a typed result, for example `Worktrees`, `LsRemote`, `Fetch`,
 `AddNewBranchWorktree`, and `MergeAddsNothing`. No other package builds a git
 command line.
@@ -32,20 +32,35 @@ A failed command returns a `*git.Error` with the output that git wrote to
 standard error. Commands that answer a question with exit code 1, such as
 `git merge-base --is-ancestor`, return a boolean and no error.
 
+`Worktrees` and `CommonDir` tell whether a directory is a repository. Their
+error matches `git.ErrNotRepository` when git ran and refused the directory.
+When git could not run or was stopped, the error does not match, because it
+says nothing about the directory.
+
 ### `internal/config`
 
 `config.Load` finds the config directory and reads `config.toml`.
 `Config.LoadProjects` reads every project directory and returns
-`config.Projects`, sorted by id.
+`config.Projects`, which has two lists sorted by id:
 
-A project with an invalid configuration is part of the result. Its `Err` field
-holds the reason, which names the file and the rule. `Projects.Get` returns
-that error, so a command that needs the project fails, and `soto project list`
-can still show it.
+- `Valid` has the projects that a command can use. A `config.Project` holds its
+  repositories as `config.Repository` values: one for a repository project, or
+  the members of a group project in their order. Code that receives a project
+  therefore never looks up a member and never meets an invalid one.
+- `Invalid` has the projects that break a rule. Each one holds the reason,
+  which names the file and the rule. `Projects.Get` returns that error, so a
+  command that needs the project fails, and `soto project list` can still show
+  it.
 
-`Config.AddRepository` and `Config.AddGroup` register projects. They create
-the project directory with `os.Mkdir`, which fails when the directory exists.
-An existing project is therefore never overwritten.
+The same function checks the members of a group when soto loads it and when
+`Config.AddGroup` registers it.
+
+`Config.AddRepository` and `Config.AddGroup` register projects. They write the
+project directory in a temporary directory inside the config directory, and
+then move it to its place with `os.Rename`. Another process therefore never
+sees a project without its `project.toml`, and an interrupted registration
+leaves no project. The move fails when the project directory exists, so an
+existing project is never overwritten.
 
 ### `internal/workspace`
 
@@ -53,19 +68,33 @@ This package holds the behavior of soto:
 
 - `Select` picks the project from the `-p` option or from the current
   directory.
-- `Remote` chooses the remote of a repository.
-- `Dir` and `DirName` compute the workspace layout.
 - `Find` and `List` find workspaces on disk. They compare the directories of
   the layout with the worktrees that Git reports.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
 - `PlanRemove` and `RemovePlan.Execute` implement `soto remove`.
 - `Target` and `Workspace.Exec` implement `soto exec`.
+- `Branches` lists the branches that the completions offer.
+
+The type `source` is a source repository together with the rules that choose
+its remote and its base branch. `create` starts a new branch from that base, and
+`remove` never deletes it, so both commands must use the same rule.
+
+This package does not know the command line and formats no report:
+
+- `Execute` and `Exec` pass a `Result` to a function for each repository, as
+  soon as it is known.
+- A failed check that an option or a command gets past has its own error type,
+  such as `ForceError` or `BaseError`.
+- A `Runner` holds the environment and the output streams for setup scripts and
+  for the command of `soto exec`.
 
 ### `internal/cli`
 
 This package defines the commands with the cobra library, reads options,
-prints tables and paths, and maps errors to exit codes. It also contains the
-shell functions, the setup script template, and the picker.
+prints tables, paths, and report lines, and maps errors to exit codes. It adds
+the option or the command that gets past a failed check to the error message.
+It also contains the shell functions, the setup script template, and the
+picker.
 
 `cli.Run` takes everything from its surroundings through one `cli.Env` value:
 the arguments, the output streams, the environment variables, the current
@@ -78,8 +107,9 @@ the test process without changing global state.
 `create` and `remove` have two phases, and the code separates them:
 
 1. A `Plan` function runs every check and changes nothing. It returns a plan,
-   or the list of every failed check.
-2. The `Execute` method of the plan makes the changes and writes the report.
+   or one error that joins every failed check with `errors.Join`.
+2. The `Execute` method of the plan makes the changes and reports a `Result`
+   for each repository. The command fails when one of them is a failure.
 
 The check phase turns most failures into "nothing happened". The execute
 phase does not undo its work when one repository fails. Both commands are
@@ -101,17 +131,19 @@ soto runs these git commands:
 - Ask the remote: `git ls-remote --symref <remote> HEAD refs/heads/<branch>`
 - Ask a remote that reports no default branch whether it has any branch:
   `git ls-remote --heads <remote>`
-- Fetch branches: `git fetch --quiet <remote> <branch>...`
+- Fetch branches: `git fetch --quiet <remote> refs/heads/<branch>...`
 - Read the recorded default branch:
   `git symbolic-ref refs/remotes/<remote>/HEAD`
 - Record the default branch: `git remote set-head <remote> <branch>`
 - Find the branch that is checked out: `git symbolic-ref HEAD`
 - Add a worktree for a local branch: `git worktree add <dir> <branch>`
-- Add a tracking branch:
-  `git worktree add --no-track -b <branch> <dir> refs/remotes/<remote>/<branch>`,
-  then
+- Create a new branch, before the worktree is added:
+  `git branch --no-track <branch> <commit>`
+- Create a tracking branch, before the worktree is added:
+  `git branch --no-track <branch> refs/remotes/<remote>/<branch>`, then
   `git branch --set-upstream-to=refs/remotes/<remote>/<branch> <branch>`
-- Add a new branch: `git worktree add --no-track -b <branch> <dir> <commit>`
+- Discard an interrupted worktree:
+  `git worktree remove --force --force <dir>`
 - Detect changes: `git status --porcelain --untracked-files=normal`
 - Find the repositories of submodules: `git rev-parse --git-path modules`
 - Remove a worktree: `git worktree remove [--force] <dir>`
@@ -133,9 +165,9 @@ These details prevent errors that are easy to make:
   branch exist there. soto decides from this answer, and not from a
   remote-tracking ref that can be out of date.
 - **A new branch starts at a commit.** The check step resolves the base ref to
-  a commit, and the create step passes that commit to `git worktree add`. If
-  the start point were a name that exists only on the remote, Git could check
-  out that remote branch and not create the new branch.
+  a commit, and the create step passes that commit to `git branch`. The branch
+  therefore starts at the commit that the check step saw, also when the base
+  moves in the meantime.
 - **Clones that fetch one branch.** A clone made with `--single-branch` or
   `--depth` fetches only its configured branches, so a fetch of another branch
   creates no `<remote>/<branch>` ref. When the ref is missing after the fetch,
@@ -157,13 +189,24 @@ These details prevent errors that are easy to make:
   process updates the same remote-tracking ref during a fetch. soto tries a
   failed fetch again, up to three attempts in total. Git also fails at once
   when another process has the lock of the repository's config file. soto tries
-  the commands that write that file for about one second. For the same reason,
-  soto sets the upstream of a tracking branch in a separate command: with
-  `git worktree add --track`, a locked file leaves a branch without an
-  upstream.
+  the commands that write that file for about one second. `git worktree add`
+  fails when it reads the entry of a worktree that another process is adding.
+  soto tries it up to three times. soto creates the branch and sets its
+  upstream in separate commands, because `git worktree add -b` and `--track`
+  leave the branch behind when they fail, and a second attempt cannot create it
+  again.
+- **An interrupted git command.** When soto receives an interrupt or a
+  termination signal, it sends `SIGTERM` to git and kills it after one more
+  second. Git removes its lock files on `SIGTERM`, and cannot do so when it is
+  killed at once. An interrupted `git worktree add` can leave a worktree with
+  missing files that Git lists like a complete one, so soto deletes it.
 - **A tag with the name of a branch.** Git prefers the tag when both have the
-  same short name. soto passes full ref names, such as `refs/heads/main`, when
-  it resolves the base branch.
+  same short name, in the repository and on the remote. soto passes full ref
+  names, such as `refs/heads/main`, when it fetches a branch and when it
+  resolves the base branch.
+- **Branch names from the remote.** The remote chooses the name of its default
+  branch, which can start with `-`. soto passes a full ref name or the option
+  `--end-of-options`, so that Git never reads such a name as an option.
 - **Hidden untracked files.** The setting `status.showUntrackedFiles=no` hides
   untracked files from `git status`, and also from the check of
   `git worktree remove`, which then deletes them. soto overrides the setting
@@ -185,13 +228,14 @@ These details prevent errors that are easy to make:
 
 Exit codes come from one place, `cli.Run`:
 
-- An error that cobra returns before the command function starts is an error
-  of the command line, and gives exit code 2. A command function can also
-  return a usage error explicitly, for example `switch` without a branch and
-  without a terminal.
-- A command that already wrote its report returns a marker error, and `Run`
-  exits with code 1 without another message.
+- A `usageError` is an error of the command line, and gives exit code 2. The
+  checks of options and arguments return it, and a command function can return
+  it too, for example `switch` without a branch and without a terminal.
+- A command whose report already names the failures returns `errReported`, and
+  a picker that the user left returns `ErrPickAborted`. `Run` then exits with
+  code 1 without another message.
 - Any other error is printed with the prefix `soto:` and gives exit code 1.
+  `Run` prints each error that `errors.Join` composed on its own line.
 
 The shell integration is plain text. `soto shell init` prints a function for
 the shell, followed by the completion script that cobra generates. The
@@ -267,6 +311,11 @@ workspace root, so the tests run in parallel. The test process points
 not affect the results.
 
 The tests in `internal/config` cover the rules of the settings files.
+
+The tests in `internal/git` cover what a complete command cannot cause
+reliably: a git command that collides with another process, and one that is
+stopped. They put a program in `PATH` that fails or waits, and then runs the
+real git.
 
 The picker is tested with a function that replaces the terminal. The drawing
 on a real terminal has no automated test.

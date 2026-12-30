@@ -11,6 +11,9 @@ soto uses the first of these locations that is set:
 2. `$XDG_CONFIG_HOME/soto`
 3. `~/.config/soto`
 
+The value of either variable must be an absolute path or start with `~`. Any
+other value is an error.
+
 ```text
 ~/.config/soto/
   config.toml              optional global settings
@@ -97,7 +100,7 @@ Rules:
 
 A project is invalid when its directory name is not a valid id, when its
 `project.toml` is missing or breaks a rule above, or when a member is not a
-registered repository project.
+registered repository project or is itself invalid.
 
 A command that needs an invalid project fails with exit code 1, and names the
 file and the rule. `soto project list` still runs and marks the project as
@@ -118,7 +121,9 @@ ln -s "$SOTO_SOURCE/.env" .env
 npm ci
 ```
 
-soto runs the script with the new worktree as the working directory and with
+soto runs the script with the new worktree as the working directory. The
+script gets the environment of soto, except `SOTO_CD_FILE`, which belongs to
+the shell function, and `PWD`, which soto sets to the worktree. soto adds
 these environment variables:
 
 | Variable         | Value                         |

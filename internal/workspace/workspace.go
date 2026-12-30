@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,9 +19,9 @@ import (
 
 // Workspace states for the list.
 const (
-	StateClean      = "clean"
-	StateDirty      = "dirty"
-	StateIncomplete = "incomplete"
+	stateClean      = "clean"
+	stateDirty      = "dirty"
+	stateIncomplete = "incomplete"
 )
 
 // Workspace is one branch of one project on disk.
@@ -34,7 +35,7 @@ type Workspace struct {
 
 // Member is the place of one repository in a workspace.
 type Member struct {
-	Repo config.Project
+	Repo config.Repository
 	// Dir is where the worktree of the repository belongs.
 	Dir string
 	// Worktree reports whether a worktree of the repository is at Dir.
@@ -48,23 +49,44 @@ func (m Member) on(branch string) bool {
 	return m.Worktree && m.Branch == branch
 }
 
-// DirName is the directory name of a branch inside the workspaces of a
+// dirMissing reports whether Git still lists the worktree although its
+// directory was deleted. Git lists a worktree until it is pruned.
+func (m Member) dirMissing() bool {
+	return m.Worktree && !isDir(m.Dir)
+}
+
+// checkout describes what is checked out in the worktree.
+func (m Member) checkout() string {
+	if m.Branch == "" {
+		return "a detached HEAD"
+	}
+
+	return fmt.Sprintf("branch %q", m.Branch)
+}
+
+func deletedDirError(dir string, repo config.Repository) error {
+	return fmt.Errorf("the worktree %s is registered in Git but its directory is missing; run: git -C %s worktree prune", dir, repo.Path)
+}
+
+// dirName is the directory name of a branch inside the workspaces of a
 // project.
-func DirName(branch string) string {
+func dirName(branch string) string {
 	return strings.ReplaceAll(branch, "/", "-")
 }
 
-// Dir is the workspace directory of a branch of a project.
-func Dir(p config.Project, branch string) string {
-	return filepath.Join(p.WorkspacesDir(), DirName(branch))
+// workspaceDir is the workspace directory of a branch of a project.
+func workspaceDir(p config.Project, branch string) string {
+	return filepath.Join(p.WorkspacesDir(), dirName(branch))
 }
 
-func memberDir(p config.Project, workspaceDir string, repo config.Project) string {
-	if !p.IsGroup() {
-		return workspaceDir
+// memberDir is the directory of the worktree of repo in the workspace directory
+// dir.
+func memberDir(p config.Project, dir string, repo config.Repository) string {
+	if !p.Group {
+		return dir
 	}
 
-	return filepath.Join(workspaceDir, repo.ID)
+	return filepath.Join(dir, repo.ID)
 }
 
 // canonical resolves symbolic links in path, also when the last elements of
@@ -110,7 +132,7 @@ func newScanner() *scanner {
 	return &scanner{worktrees: map[string]map[string]git.Worktree{}}
 }
 
-func (s *scanner) repoWorktrees(ctx context.Context, repo config.Project) (map[string]git.Worktree, error) {
+func (s *scanner) repoWorktrees(ctx context.Context, repo config.Repository) (map[string]git.Worktree, error) {
 	if cached, ok := s.worktrees[repo.ID]; ok {
 		return cached, nil
 	}
@@ -134,10 +156,10 @@ func (s *scanner) repoWorktrees(ctx context.Context, repo config.Project) (map[s
 	return byPath, nil
 }
 
-func (s *scanner) members(ctx context.Context, p config.Project, repos []config.Project, dir string) ([]Member, error) {
-	members := make([]Member, 0, len(repos))
+func (s *scanner) members(ctx context.Context, p config.Project, dir string) ([]Member, error) {
+	members := make([]Member, 0, len(p.Repos))
 
-	for _, repo := range repos {
+	for _, repo := range p.Repos {
 		worktrees, err := s.repoWorktrees(ctx, repo)
 		if err != nil {
 			return nil, err
@@ -158,41 +180,35 @@ func (s *scanner) members(ctx context.Context, p config.Project, repos []config.
 
 // Find looks for the workspace of a branch at the directory that the layout
 // gives it. The workspace exists when a worktree there is on the branch
-// according to Git.
-func Find(ctx context.Context, projects config.Projects, p config.Project, branch string) (Workspace, bool, error) {
-	repos, err := projects.Repositories(p)
-	if err != nil {
-		return Workspace{}, false, err
-	}
-
-	ws := Workspace{Project: p, Branch: branch, Dir: Dir(p, branch)}
+// according to Git. Otherwise the error is a NotFoundError.
+func Find(ctx context.Context, p config.Project, branch string) (Workspace, error) {
+	ws := Workspace{Project: p, Branch: branch, Dir: workspaceDir(p, branch)}
 	if !isDir(ws.Dir) {
-		return ws, false, nil
+		return Workspace{}, &NotFoundError{ProjectID: p.ID, Branch: branch}
 	}
 
-	ws.Members, err = newScanner().members(ctx, p, repos, ws.Dir)
+	members, err := newScanner().members(ctx, p, ws.Dir)
 	if err != nil {
-		return Workspace{}, false, err
+		return Workspace{}, err
 	}
 
-	found := slices.ContainsFunc(ws.Members, func(m Member) bool { return m.on(branch) })
+	if !slices.ContainsFunc(members, func(m Member) bool { return m.on(branch) }) {
+		return Workspace{}, &NotFoundError{ProjectID: p.ID, Branch: branch}
+	}
 
-	return ws, found, nil
+	ws.Members = members
+
+	return ws, nil
 }
 
-// List returns the workspaces of the selected projects, sorted by project and
+// List returns the workspaces of the projects, sorted by project and
 // then by branch. It reads the branch of each workspace from Git and ignores
 // directories that are not workspaces.
-func List(ctx context.Context, projects config.Projects, selected []config.Project) ([]Workspace, error) {
+func List(ctx context.Context, projects []config.Project) ([]Workspace, error) {
 	var workspaces []Workspace
 	scan := newScanner()
 
-	for _, p := range selected {
-		repos, err := projects.Repositories(p)
-		if err != nil {
-			return nil, err
-		}
-
+	for _, p := range projects {
 		entries, err := os.ReadDir(p.WorkspacesDir())
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
@@ -205,7 +221,7 @@ func List(ctx context.Context, projects config.Projects, selected []config.Proje
 
 			dir := filepath.Join(p.WorkspacesDir(), entry.Name())
 
-			members, err := scan.members(ctx, p, repos, dir)
+			members, err := scan.members(ctx, p, dir)
 			if err != nil {
 				return nil, err
 			}
@@ -213,7 +229,7 @@ func List(ctx context.Context, projects config.Projects, selected []config.Proje
 			// Find computes the directory from the branch name, so a worktree
 			// in a directory with another name is not a workspace.
 			branch := firstBranch(members)
-			if branch == "" || DirName(branch) != entry.Name() {
+			if branch == "" || dirName(branch) != entry.Name() {
 				continue
 			}
 
@@ -242,8 +258,8 @@ func firstBranch(members []Member) string {
 // or is clean.
 func (w Workspace) State(ctx context.Context) (string, error) {
 	for _, member := range w.Members {
-		if !member.on(w.Branch) {
-			return StateIncomplete, nil
+		if !member.on(w.Branch) || member.dirMissing() {
+			return stateIncomplete, nil
 		}
 	}
 
@@ -254,9 +270,9 @@ func (w Workspace) State(ctx context.Context) (string, error) {
 		}
 
 		if dirty {
-			return StateDirty, nil
+			return stateDirty, nil
 		}
 	}
 
-	return StateClean, nil
+	return stateClean, nil
 }

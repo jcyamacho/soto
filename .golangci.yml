@@ -35,6 +35,14 @@ linters:
           deny:
             - pkg: "github.com/jcyamacho/soto/"
               desc: "workspace may only import internal/config and internal/git from this module"
+        cli:
+          files:
+            - "**/internal/cli/*.go"
+            - "**/internal/cli/**/*.go"
+          list-mode: lax
+          deny:
+            - pkg: "github.com/jcyamacho/soto/internal/git"
+              desc: "cli may not run git; internal/workspace owns the Git operations"
     usetesting:
       context-background: true
       context-todo: true

@@ -11,7 +11,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -34,7 +33,7 @@ type Env struct {
 	Stderr io.Writer
 	Getenv func(string) string
 	// Environ is the environment in the form of os.Environ. soto passes it to
-	// the commands of soto exec.
+	// setup scripts and to the commands of soto exec.
 	Environ []string
 	// Dir is the current directory.
 	Dir  string
@@ -45,10 +44,6 @@ type Env struct {
 	Pick func(ctx context.Context, labels []string) (int, error)
 }
 
-// errReported ends a command with exit code 1 after the command has already
-// written its report.
-var errReported = errors.New("command failed")
-
 // usageError marks an invalid command line, which ends soto with exit code 2.
 type usageError struct{ error }
 
@@ -58,9 +53,6 @@ func usageErrorf(format string, args ...any) error {
 
 type app struct {
 	env Env
-	// started is set when a command begins to run. An error before that
-	// moment comes from the parsing of the command line.
-	started bool
 }
 
 // Main runs soto with the surroundings of the process and returns the exit
@@ -111,15 +103,17 @@ func Run(ctx context.Context, env Env) int {
 	switch {
 	case err == nil:
 		return 0
-	case errors.Is(err, errReported):
+	case errors.Is(err, errReported) || errors.Is(err, ErrPickAborted):
 		return 1
-	case !a.started || isUsage:
+	case isUsage:
 		logf(env.Stderr, "soto: %v\nRun 'soto --help' for usage.", err)
 
 		return 2
 	}
 
-	logf(env.Stderr, "soto: %v", err)
+	for _, failure := range failures(err) {
+		logf(env.Stderr, "soto: %v%s", failure, hint(failure))
+	}
 
 	return 1
 }
@@ -133,10 +127,11 @@ func (a *app) rootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ArbitraryArgs,
-		RunE:          a.run(helpOrUnknown),
+		RunE:          helpOrUnknown,
 	}
 
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.SetVersionTemplate("soto {{.Version}}\n")
 
 	root.AddCommand(
@@ -164,13 +159,21 @@ func buildVersion() string {
 	return "(devel)"
 }
 
-// run wraps the function of a command so that Run can tell an error of the
-// command from an error of the command line.
-func (a *app) run(fn func(cmd *cobra.Command, args []string) error) func(*cobra.Command, []string) error {
+// checkArgs returns the check of the positional arguments of a command. An error
+// is a usage error.
+func checkArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		a.started = true
+		if err := check(cmd, args); err != nil {
+			return usageError{err}
+		}
 
-		return fn(cmd, args)
+		// cobra checks the options that exclude each other only after this
+		// function, and its error then looks like an error of the command.
+		if err := cmd.ValidateFlagGroups(); err != nil {
+			return usageError{err}
+		}
+
+		return nil
 	}
 }
 
@@ -183,7 +186,7 @@ func helpOrUnknown(cmd *cobra.Command, args []string) error {
 	return cmd.Help()
 }
 
-func addProjectFlag(a *app, cmd *cobra.Command) {
+func (a *app) addProjectFlag(cmd *cobra.Command) {
 	cmd.Flags().StringP("project", "p", "", "id of the project to act on")
 	_ = cmd.RegisterFlagCompletionFunc("project", a.completeProjects)
 }
@@ -191,7 +194,7 @@ func addProjectFlag(a *app, cmd *cobra.Command) {
 func (a *app) load() (*config.Config, config.Projects, error) {
 	cfg, err := config.Load(a.env.Getenv, a.env.Home)
 	if err != nil {
-		return nil, nil, err
+		return nil, config.Projects{}, err
 	}
 
 	projects, err := cfg.LoadProjects()
@@ -225,7 +228,7 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 
 	source, err := workspace.SourceRepository(ctx, cfg, a.env.Dir)
 	if errors.Is(err, workspace.ErrNotRepository) {
-		return p, errors.New("the current directory is not inside a workspace or a Git repository; pass -p <project>")
+		return p, fmt.Errorf("the current directory is not inside a workspace or a Git repository; pass -p <project>\n%w", err)
 	}
 	if err != nil {
 		return p, err
@@ -244,7 +247,7 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 		return p, err
 	}
 
-	logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(p.Path))
+	logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(source))
 
 	return p, nil
 }
@@ -252,25 +255,14 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 // registeredMeanwhile returns the project of the repository at source when
 // another soto process registered it after this process loaded the projects.
 func registeredMeanwhile(cfg *config.Config, id, source string) (config.Project, bool) {
-	const attempts, pause = 20, 10 * time.Millisecond
-
-	for range attempts {
-		projects, err := cfg.LoadProjects()
-		if err != nil {
-			return config.Project{}, false
-		}
-
-		p, ok := projects.Find(id)
-		if !ok || p.Err == nil {
-			return p, ok && p.Path == source
-		}
-
-		// The other process creates the directory of the project before the
-		// file in it, so the project is invalid for a moment.
-		time.Sleep(pause)
+	projects, err := cfg.LoadProjects()
+	if err != nil {
+		return config.Project{}, false
 	}
 
-	return config.Project{}, false
+	p, err := projects.Get(id)
+
+	return p, err == nil && !p.Group && p.Repos[0].Path == source
 }
 
 // arrive reports the directory that the shell changes to: on standard output
@@ -305,12 +297,4 @@ func writeTable(w io.Writer, rows [][]string) error {
 	}
 
 	return table.Flush()
-}
-
-func (a *app) reportErrors(errs []error) error {
-	for _, err := range errs {
-		logf(a.env.Stderr, "soto: %v", err)
-	}
-
-	return errReported
 }

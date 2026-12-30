@@ -23,7 +23,7 @@ func (a *app) shellCommand() *cobra.Command {
 		Use:   "shell",
 		Short: "Integrate soto with a shell",
 		Args:  cobra.ArbitraryArgs,
-		RunE:  a.run(helpOrUnknown),
+		RunE:  helpOrUnknown,
 	}
 
 	cmd.AddCommand(a.shellInitCommand())
@@ -41,9 +41,9 @@ func (a *app) shellInitCommand() *cobra.Command {
 			"  eval \"$(soto shell init zsh)\"     # zsh, after compinit\n" +
 			"  eval \"$(soto shell init bash)\"    # bash\n" +
 			"  soto shell init fish | source     # fish",
-		Args:      cobra.ExactArgs(1),
+		Args:      checkArgs(cobra.ExactArgs(1)),
 		ValidArgs: []string{"zsh", "bash", "fish"},
-		RunE: a.run(func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			out := a.env.Stdout
 			root := cmd.Root()
 
@@ -68,6 +68,6 @@ func (a *app) shellInitCommand() *cobra.Command {
 			}
 
 			return completions(out)
-		}),
+		},
 	}
 }

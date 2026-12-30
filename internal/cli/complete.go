@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"context"
 	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/jcyamacho/soto/internal/config"
-	"github.com/jcyamacho/soto/internal/git"
 	"github.com/jcyamacho/soto/internal/workspace"
 )
 
@@ -24,10 +22,15 @@ func (a *app) completeProjects(*cobra.Command, []string, string) ([]string, cobr
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	ids := make([]string, 0, len(projects))
-	for _, p := range projects {
+	var ids []string
+	for _, p := range projects.Valid {
 		ids = append(ids, p.ID)
 	}
+	for _, p := range projects.Invalid {
+		ids = append(ids, p.ID)
+	}
+
+	slices.Sort(ids)
 
 	return ids, cobra.ShellCompDirectiveNoFileComp
 }
@@ -67,7 +70,7 @@ func (a *app) branches(cmd *cobra.Command, filter branchFilter) ([]string, error
 		return nil, err
 	}
 
-	workspaces, err := workspace.List(ctx, projects, []config.Project{p})
+	workspaces, err := workspace.List(ctx, []config.Project{p})
 	if err != nil {
 		return nil, err
 	}
@@ -81,39 +84,10 @@ func (a *app) branches(cmd *cobra.Command, filter branchFilter) ([]string, error
 		return used, nil
 	}
 
-	all, err := repositoryBranches(ctx, projects, p)
+	all, err := workspace.Branches(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 
 	return slices.DeleteFunc(all, func(branch string) bool { return slices.Contains(used, branch) }), nil
-}
-
-// repositoryBranches returns the local and remote branch names of every
-// repository of the project, sorted and without duplicates.
-func repositoryBranches(ctx context.Context, projects config.Projects, p config.Project) ([]string, error) {
-	repos, err := projects.Repositories(p)
-	if err != nil {
-		return nil, err
-	}
-
-	var all []string
-	for _, repo := range repos {
-		remote, err := workspace.Remote(ctx, repo)
-		if err != nil {
-			return nil, err
-		}
-
-		local, onRemote, err := git.Repo{Dir: repo.Path}.Branches(ctx, remote)
-		if err != nil {
-			return nil, err
-		}
-
-		all = append(all, local...)
-		all = append(all, onRemote...)
-	}
-
-	slices.Sort(all)
-
-	return slices.Compact(all), nil
 }

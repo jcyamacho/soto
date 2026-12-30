@@ -11,66 +11,66 @@ import (
 	"github.com/jcyamacho/soto/internal/git"
 )
 
-var (
-	// ErrNoProject reports that neither the option nor the current directory
-	// selects a project.
-	ErrNoProject = errors.New("no project selected")
-	// ErrNotRepository reports a directory that is not inside a Git
-	// repository.
-	ErrNotRepository = errors.New("not inside a Git repository")
-)
-
 // Select picks the project that a command acts on. The id from the command
 // line wins. Otherwise the project comes from dir: first as a directory inside
 // a workspace, then as a directory inside a source repository or one of its
 // worktrees.
 func Select(ctx context.Context, projects config.Projects, id, dir string) (config.Project, error) {
+	if id == "" {
+		id = workspaceOwner(projects, dir)
+	}
+
 	if id != "" {
 		return projects.Get(id)
 	}
 
-	if p, ok := byWorkspaceDir(projects, dir); ok {
-		return p, p.Err
-	}
-
-	if p, ok := bySourceRepository(ctx, projects, dir); ok {
-		return p, nil
-	}
-
-	return config.Project{}, ErrNoProject
+	return bySourceRepository(ctx, projects, dir)
 }
 
-func byWorkspaceDir(projects config.Projects, dir string) (config.Project, bool) {
-	var match config.Project
-	found := false
+// workspaceOwner returns the id of the project whose workspaces contain dir, or
+// an empty id. The project can be invalid, so that the command fails with the
+// reason.
+func workspaceOwner(projects config.Projects, dir string) string {
+	owner, deepest := "", ""
 
-	for _, p := range projects {
+	consider := func(id, workspacesDir string) {
 		// Workspace roots can be nested, so the deepest directory wins.
-		if contains(p.WorkspacesDir(), dir) && len(p.WorkspacesDir()) > len(match.WorkspacesDir()) {
-			match, found = p, true
+		if contains(workspacesDir, dir) && len(workspacesDir) > len(deepest) {
+			owner, deepest = id, workspacesDir
 		}
 	}
 
-	return match, found
-}
-
-func bySourceRepository(ctx context.Context, projects config.Projects, dir string) (config.Project, bool) {
-	common, err := git.CommonDir(ctx, dir)
-	if err != nil {
-		return config.Project{}, false
+	for _, p := range projects.Valid {
+		consider(p.ID, p.WorkspacesDir())
 	}
 
-	for _, p := range projects {
-		if p.Err != nil || p.IsGroup() {
+	for _, p := range projects.Invalid {
+		consider(p.ID, p.WorkspacesDir)
+	}
+
+	return owner
+}
+
+func bySourceRepository(ctx context.Context, projects config.Projects, dir string) (config.Project, error) {
+	common, err := git.CommonDir(ctx, dir)
+	if errors.Is(err, git.ErrNotRepository) {
+		return config.Project{}, ErrNoProject
+	}
+	if err != nil {
+		return config.Project{}, err
+	}
+
+	for _, p := range projects.Valid {
+		if p.Group {
 			continue
 		}
 
-		if source, ok := sourceCommonDir(ctx, p.Path); ok && samePath(source, common) {
-			return p, true
+		if dir, ok := sourceCommonDir(ctx, p.Repos[0].Path); ok && samePath(dir, common) {
+			return p, nil
 		}
 	}
 
-	return config.Project{}, false
+	return config.Project{}, ErrNoProject
 }
 
 func sourceCommonDir(ctx context.Context, path string) (string, bool) {
@@ -96,8 +96,11 @@ func sourceCommonDir(ctx context.Context, path string) (string, bool) {
 // dir. That directory is the path of a repository project.
 func SourceRepository(ctx context.Context, cfg *config.Config, dir string) (string, error) {
 	worktrees, err := git.Repo{Dir: dir}.Worktrees(ctx)
+	if errors.Is(err, git.ErrNotRepository) {
+		return "", fmt.Errorf("%s: %w: %v", dir, ErrNotRepository, err)
+	}
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", dir, ErrNotRepository)
+		return "", err
 	}
 
 	main := worktrees[0]

@@ -141,8 +141,9 @@ func TestCreateReportsEveryFailedCheck(t *testing.T) {
 
 	res := w.fails(1, w.home, "create", "-p", "checkout", "busy")
 
-	wantContains(t, res.stderr, "api: branch")
-	wantContains(t, res.stderr, "web: branch")
+	wantContains(t, res.stderr, "soto: api: branch")
+	wantContains(t, res.stderr, "\nsoto: web: branch")
+	wantEqual(t, strings.Count(res.stderr, "\n"), 2)
 }
 
 func TestCreateContinuesAfterFailureAndSecondRunCompletes(t *testing.T) {
@@ -205,6 +206,7 @@ func TestCreateOutsideRepositoryExplainsProjectOption(t *testing.T) {
 	res := w.fails(1, w.home, "create", "x")
 
 	wantContains(t, res.stderr, "pass -p <project>")
+	wantContains(t, res.stderr, "not a git repository")
 }
 
 func TestCreateWithoutRemoteStartsFromCurrentBranch(t *testing.T) {
@@ -241,6 +243,68 @@ func TestCreateStartsFromConfiguredBaseOfRemote(t *testing.T) {
 
 	wantContains(t, res.stderr, "api  created  x from origin/develop")
 	wantEqual(t, exists(w.workspace("api", "x", "develop.txt")), true)
+}
+
+func TestCreateStartsFromRemoteBranchAndNotFromTagWithItsName(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+	w.push(remote, "main", "new.txt")
+	git(t, remote, "tag", "main", "main~1")
+
+	w.ok(api, "create", "x")
+
+	wantEqual(t, exists(w.workspace("api", "x", "new.txt")), true)
+}
+
+func TestCreateDoesNotReadRemoteBranchNameAsOption(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+	branch := "--upload-pack=touch${IFS}injected;git-upload-pack"
+	git(t, remote, "update-ref", "refs/heads/"+branch, "main")
+	git(t, remote, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+
+	res := w.ok(api, "create", "x")
+
+	wantContains(t, res.stderr, "x from origin/"+branch)
+	wantEqual(t, exists(filepath.Join(api, "injected")), false)
+}
+
+func TestCreateCompletesWorktreeAfterInterruptedCheckout(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	w.push(remote, "main", "slow.txt")
+	api := w.clone(remote, "code/api")
+	ready := filepath.Join(w.home, "ready")
+
+	// The filter makes the first checkout wait.
+	writeFile(t, filepath.Join(api, ".git", "info", "attributes"), "slow.txt filter=slow\n", 0o644)
+	git(t, api, "config", "filter.slow.smudge", fmt.Sprintf("test -e '%s' || { touch '%s'; sleep 3; }; cat", ready, ready))
+
+	res := w.interrupt(ready, api, "create", "x")
+	wantEqual(t, res.code, 1)
+
+	w.ok(api, "create", "x")
+
+	dir := w.workspace("api", "x")
+	wantEqual(t, exists(filepath.Join(dir, "slow.txt")), true)
+	wantEqual(t, git(t, dir, "status", "--porcelain"), "")
+	wantContains(t, w.ok(api, "remove", "x").stderr, "branch deleted")
+}
+
+func TestCreateReportsThatGitCannotRun(t *testing.T) {
+	w := newSerialWorld(t)
+	api := w.repo("api")
+	w.ok(api, "project", "add")
+	t.Setenv("PATH", t.TempDir())
+
+	for _, args := range [][]string{{"create", "x"}, {"create", "-p", "api", "x"}, {"project", "add"}} {
+		res := w.fails(1, api, args...)
+		wantContains(t, res.stderr, "executable file not found")
+		wantEqual(t, strings.Contains(res.stderr, "not a valid branch name"), false)
+		wantEqual(t, strings.Contains(res.stderr, "Git repository"), false)
+	}
 }
 
 func TestCreateRefusesDestinationWithOtherFiles(t *testing.T) {
@@ -402,7 +466,7 @@ func TestCreateReportsUnreachableRemoteWithOtherFailedChecks(t *testing.T) {
 	res := w.fails(1, api, "create", "x")
 
 	wantContains(t, res.stderr, `cannot reach remote "origin"`)
-	wantContains(t, res.stderr, "cannot determine the base of the new branch")
+	wantContains(t, res.stderr, "\nsoto: api: cannot determine the base of the new branch")
 	wantEqual(t, hasBranch(api, "x"), false)
 }
 
@@ -488,10 +552,12 @@ func TestCreateRunsSetupScript(t *testing.T) {
 	w.group("checkout", api, web)
 
 	script := "#!/bin/sh\n" +
-		"echo \"$SOTO_PROJECT|$SOTO_BRANCH|$SOTO_SOURCE|$SOTO_WORKTREE|$SOTO_WORKSPACE|$PWD\" > setup.out\n" +
+		"echo \"$SOTO_PROJECT|$SOTO_BRANCH|$SOTO_SOURCE|$SOTO_WORKTREE|$SOTO_WORKSPACE|$PWD|${SOTO_CD_FILE-unset}\" > setup.out\n" +
 		"echo from-script\n"
 	writeFile(t, filepath.Join(w.config, "projects", "api", "setup"), script, 0o755)
 	writeFile(t, filepath.Join(w.config, "projects", "web", "setup"), "#!/bin/sh\nexit 3\n", 0o755)
+
+	w.env["SOTO_CD_FILE"] = filepath.Join(w.home, "cd")
 
 	res := w.fails(1, w.home, "create", "-p", "checkout", "x")
 
@@ -501,14 +567,8 @@ func TestCreateRunsSetupScript(t *testing.T) {
 	wantContains(t, res.stderr, "from-script")
 	wantContains(t, res.stderr, "web  setup-failed")
 
-	// The shell reports the working directory with resolved symbolic links.
-	got := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(worktree, "setup.out"))), "|")
-	resolved, err := filepath.EvalSymlinks(worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantEqual(t, strings.Join(got[:5], "|"), strings.Join([]string{"api", "x", api, worktree, dir}, "|"))
-	wantEqual(t, got[5], resolved)
+	want := strings.Join([]string{"api", "x", api, worktree, dir, worktree, "unset"}, "|")
+	wantEqual(t, readFile(t, filepath.Join(worktree, "setup.out")), want+"\n")
 
 	// The scripts do not run again for worktrees that exist.
 	if err := os.Remove(filepath.Join(worktree, "setup.out")); err != nil {

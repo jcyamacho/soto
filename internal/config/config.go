@@ -25,8 +25,13 @@ type Config struct {
 
 // Load finds the config directory and reads the global settings.
 func Load(getenv func(string) string, home string) (*Config, error) {
+	dir, err := configDir(getenv, home)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &Config{
-		Dir:           configDir(getenv, home),
+		Dir:           dir,
 		Home:          home,
 		WorkspaceRoot: filepath.Join(home, "soto"),
 	}
@@ -61,16 +66,26 @@ func Load(getenv func(string) string, home string) (*Config, error) {
 	return cfg, nil
 }
 
-func configDir(getenv func(string) string, home string) string {
-	if dir := getenv("SOTO_CONFIG_DIR"); dir != "" {
-		return dir
+func configDir(getenv func(string) string, home string) (string, error) {
+	if value := getenv("SOTO_CONFIG_DIR"); value != "" {
+		dir, err := expandPath(value, home)
+		if err != nil {
+			return "", fmt.Errorf("SOTO_CONFIG_DIR: %w", err)
+		}
+
+		return dir, nil
 	}
 
-	if dir := getenv("XDG_CONFIG_HOME"); dir != "" {
-		return filepath.Join(dir, "soto")
+	if value := getenv("XDG_CONFIG_HOME"); value != "" {
+		dir, err := expandPath(value, home)
+		if err != nil {
+			return "", fmt.Errorf("XDG_CONFIG_HOME: %w", err)
+		}
+
+		return filepath.Join(dir, "soto"), nil
 	}
 
-	return filepath.Join(home, ".config", "soto")
+	return filepath.Join(home, ".config", "soto"), nil
 }
 
 // parseGlobal returns the workspace root that config.toml sets, or an empty
@@ -125,9 +140,4 @@ func (c *Config) Tilde(path string) string {
 	}
 
 	return path
-}
-
-// ProjectsDir is the directory that holds one directory for each project.
-func (c *Config) ProjectsDir() string {
-	return filepath.Join(c.Dir, "projects")
 }

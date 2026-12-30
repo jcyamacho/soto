@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,18 +23,19 @@ var (
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// ValidID reports whether id can be the id of a project.
-func ValidID(id string) bool {
+// validID reports whether id can be the id of a project.
+func validID(id string) bool {
 	return idPattern.MatchString(id)
 }
 
-// Project is a registered project. A repository project has Path. A group
-// project has Members.
-type Project struct {
+// Repository is the source repository of a repository project. It can also be a
+// member of group projects.
+type Repository struct {
+	// ID is the id of the repository project.
 	ID string
-	// Dir is the directory of the project in the config directory.
+	// Dir is the directory of the repository project in the config directory.
 	Dir string
-	// Path is the source repository of a repository project.
+	// Path is the main worktree of the repository.
 	Path string
 	// Remote is the name of the remote that soto fetches from. It is empty
 	// when the project does not set it.
@@ -42,23 +44,28 @@ type Project struct {
 	// remote, or a local branch when the repository has no remote. It is empty
 	// when the project does not set it.
 	Base string
-	// Members are the ids of the repository projects of a group project.
-	Members []string
+}
+
+// File is the path of the configuration file of the repository project.
+func (r Repository) File() string { return projectFilePath(r.Dir) }
+
+// SetupScript is the path of the setup script of the repository project.
+func (r Repository) SetupScript() string { return filepath.Join(r.Dir, "setup") }
+
+// Project is a registered project with a valid configuration.
+type Project struct {
+	ID string
+	// Dir is the directory of the project in the config directory.
+	Dir string
 	// WorkspaceRoot is the directory that holds the workspaces of this
 	// project.
 	WorkspaceRoot string
-	// Err is set when the configuration of the project is invalid.
-	Err error
+	// Group is true for a group project.
+	Group bool
+	// Repos has the only repository of a repository project, or the members of
+	// a group project in their configured order.
+	Repos []Repository
 }
-
-// IsGroup reports whether the project is a group project.
-func (p Project) IsGroup() bool { return len(p.Members) > 0 }
-
-// File is the path of the project's configuration file.
-func (p Project) File() string { return filepath.Join(p.Dir, "project.toml") }
-
-// SetupScript is the path of the setup script of a repository project.
-func (p Project) SetupScript() string { return filepath.Join(p.Dir, "setup") }
 
 // FilesDir is the directory whose entries soto links into every workspace of
 // a group project.
@@ -67,45 +74,58 @@ func (p Project) FilesDir() string { return filepath.Join(p.Dir, "files") }
 // WorkspacesDir is the directory that holds the workspaces of the project.
 func (p Project) WorkspacesDir() string { return filepath.Join(p.WorkspaceRoot, p.ID) }
 
-// Projects are the registered projects, sorted by id.
-type Projects []Project
+// InvalidProject is a project directory whose configuration breaks a rule.
+type InvalidProject struct {
+	ID string
+	// WorkspacesDir is the directory that holds the workspaces of the project,
+	// as far as soto could read its configuration.
+	WorkspacesDir string
+	// Err names the file and the rule.
+	Err error
+}
 
-// Find returns the project with that id.
-func (ps Projects) Find(id string) (Project, bool) {
-	index := slices.IndexFunc(ps, func(p Project) bool { return p.ID == id })
-	if index < 0 {
-		return Project{}, false
-	}
-
-	return ps[index], true
+// Projects are the registered projects. Both lists are sorted by id.
+type Projects struct {
+	Valid   []Project
+	Invalid []InvalidProject
 }
 
 // Get returns the project with that id. It fails when the project is not
 // registered or its configuration is invalid.
 func (ps Projects) Get(id string) (Project, error) {
-	p, ok := ps.Find(id)
-	if !ok {
-		return Project{}, fmt.Errorf("project %q is not registered", id)
+	for _, p := range ps.Valid {
+		if p.ID == id {
+			return p, nil
+		}
 	}
 
-	return p, p.Err
+	for _, p := range ps.Invalid {
+		if p.ID == id {
+			return Project{}, p.Err
+		}
+	}
+
+	return Project{}, fmt.Errorf("project %q is not registered", id)
 }
 
-// Repositories returns the repository projects that p consists of: p itself,
-// or the members of a group project in their configured order.
-func (ps Projects) Repositories(p Project) ([]Project, error) {
-	if !p.IsGroup() {
-		return []Project{p}, nil
-	}
+// members returns the repositories of the repository projects with the given
+// ids, in that order.
+func (ps Projects) members(ids []string) ([]Repository, error) {
+	repos := make([]Repository, 0, len(ids))
 
-	repos := make([]Project, 0, len(p.Members))
-	for _, id := range p.Members {
-		member, err := ps.Get(id)
-		if err != nil {
-			return nil, err
+	for i, id := range ids {
+		p, err := ps.Get(id)
+
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("member %q: %w", id, err)
+		case p.Group:
+			return nil, fmt.Errorf("member %q is a group project, and a member must be a repository project", id)
+		case slices.Contains(ids[:i], id):
+			return nil, fmt.Errorf("member %q is listed twice", id)
 		}
 
-		repos = append(repos, member)
+		repos = append(repos, p.Repos...)
 	}
 
 	return repos, nil
@@ -120,50 +140,85 @@ type projectFile struct {
 	URL           string   `toml:"url,omitempty"`
 }
 
-// LoadProjects reads every project of the config directory. A project with an
-// invalid configuration is part of the result and carries the reason in Err.
+// projectsDir is the directory that holds one directory for each project.
+func (c *Config) projectsDir() string {
+	return filepath.Join(c.Dir, "projects")
+}
+
+func projectFilePath(dir string) string {
+	return filepath.Join(dir, "project.toml")
+}
+
+// LoadProjects reads every project of the config directory.
 func (c *Config) LoadProjects() (Projects, error) {
-	entries, err := os.ReadDir(c.ProjectsDir())
+	entries, err := os.ReadDir(c.projectsDir())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return Projects{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return Projects{}, err
 	}
 
-	var projects Projects
+	// A group can come before its members, so the groups in read have no
+	// repositories yet.
+	var read Projects
+	memberIDs := map[string][]string{}
+
 	for _, entry := range entries {
-		info, err := os.Stat(filepath.Join(c.ProjectsDir(), entry.Name()))
+		info, err := os.Stat(filepath.Join(c.projectsDir(), entry.Name()))
 		if err != nil || !info.IsDir() {
 			continue
 		}
 
-		projects = append(projects, c.loadProject(entry.Name()))
+		p, ids, err := c.readProject(entry.Name())
+		if err != nil {
+			read.Invalid = append(read.Invalid, invalid(p, err))
+
+			continue
+		}
+
+		read.Valid = append(read.Valid, p)
+		memberIDs[p.ID] = ids
 	}
 
-	for i, p := range projects {
-		if p.Err == nil {
-			projects[i].Err = checkMembers(projects, p)
+	projects := Projects{Invalid: read.Invalid}
+
+	for _, p := range read.Valid {
+		if p.Group {
+			p.Repos, err = read.members(memberIDs[p.ID])
+			if err != nil {
+				err = fmt.Errorf("%s: %w", projectFilePath(p.Dir), err)
+				projects.Invalid = append(projects.Invalid, invalid(p, err))
+
+				continue
+			}
 		}
+
+		projects.Valid = append(projects.Valid, p)
 	}
+
+	slices.SortFunc(projects.Invalid, func(a, b InvalidProject) int { return cmp.Compare(a.ID, b.ID) })
 
 	return projects, nil
 }
 
-func (c *Config) loadProject(id string) Project {
-	p := c.newProject(id)
+func invalid(p Project, err error) InvalidProject {
+	return InvalidProject{ID: p.ID, WorkspacesDir: p.WorkspacesDir(), Err: err}
+}
 
-	if !ValidID(id) {
-		p.Err = fmt.Errorf("%s: %q is not a valid project id: %w", p.Dir, id, ErrInvalidID)
+// readProject reads the configuration of one project. For a group project it
+// returns the ids of the members, and the project has no repositories. With an
+// error, the project has the settings that soto could read.
+func (c *Config) readProject(id string) (p Project, memberIDs []string, err error) {
+	p = c.newProject(id)
 
-		return p
+	if !validID(id) {
+		return p, nil, fmt.Errorf("%s: %q is not a valid project id: %w", p.Dir, id, ErrInvalidID)
 	}
 
-	data, err := os.ReadFile(p.File())
+	data, err := os.ReadFile(projectFilePath(p.Dir))
 	if err != nil {
-		p.Err = err
-
-		return p
+		return p, nil, err
 	}
 
 	file, err := parseProject(data)
@@ -171,16 +226,16 @@ func (c *Config) loadProject(id string) Project {
 		p, err = c.applyFile(p, file)
 	}
 	if err != nil {
-		p.Err = fmt.Errorf("%s: %w", p.File(), err)
+		return p, nil, fmt.Errorf("%s: %w", projectFilePath(p.Dir), err)
 	}
 
-	return p
+	return p, file.Members, nil
 }
 
 func (c *Config) newProject(id string) Project {
 	return Project{
 		ID:            id,
-		Dir:           filepath.Join(c.ProjectsDir(), id),
+		Dir:           filepath.Join(c.projectsDir(), id),
 		WorkspaceRoot: c.WorkspaceRoot,
 	}
 }
@@ -220,14 +275,6 @@ func parseProject(data []byte) (projectFile, error) {
 		return file, errors.New("members must contain at least one id")
 	}
 
-	seen := map[string]bool{}
-	for _, id := range file.Members {
-		if seen[id] {
-			return file, fmt.Errorf("members contains %q twice", id)
-		}
-		seen[id] = true
-	}
-
 	return file, nil
 }
 
@@ -242,7 +289,7 @@ func (c *Config) applyFile(p Project, file projectFile) (Project, error) {
 	}
 
 	if len(file.Members) > 0 {
-		p.Members = file.Members
+		p.Group = true
 
 		return p, nil
 	}
@@ -252,26 +299,9 @@ func (c *Config) applyFile(p Project, file projectFile) (Project, error) {
 		return p, fmt.Errorf("path: %w", err)
 	}
 
-	p.Path = path
-	p.Remote = file.Remote
-	p.Base = file.Base
+	p.Repos = []Repository{{ID: p.ID, Dir: p.Dir, Path: path, Remote: file.Remote, Base: file.Base}}
 
 	return p, nil
-}
-
-func checkMembers(projects Projects, p Project) error {
-	for _, id := range p.Members {
-		member, ok := projects.Find(id)
-
-		switch {
-		case !ok:
-			return fmt.Errorf("%s: member %q is not a registered project", p.File(), id)
-		case member.IsGroup():
-			return fmt.Errorf("%s: member %q is a group project, and a member must be a repository project", p.File(), id)
-		}
-	}
-
-	return nil
 }
 
 // AddRepository registers a repository project. path is the main worktree of
@@ -282,26 +312,39 @@ func (c *Config) AddRepository(id, path string) (Project, error) {
 	}
 
 	p := c.newProject(id)
-	p.Path = path
+	p.Repos = []Repository{{ID: id, Dir: p.Dir, Path: path}}
 
 	return p, nil
 }
 
-// AddGroup registers a group project. The caller makes sure that every member
-// is a repository project.
+// AddGroup registers a group project. Every member must be the id of a
+// registered repository project.
 func (c *Config) AddGroup(id string, members []string) (Project, error) {
+	projects, err := c.LoadProjects()
+	if err != nil {
+		return Project{}, err
+	}
+
+	repos, err := projects.members(members)
+	if err != nil {
+		return Project{}, err
+	}
+
 	if err := c.writeProject(id, projectFile{Members: members}); err != nil {
 		return Project{}, err
 	}
 
 	p := c.newProject(id)
-	p.Members = members
+	p.Group = true
+	p.Repos = repos
 
 	return p, nil
 }
 
+// writeProject creates the directory of a project together with its
+// configuration file, so no other process sees the directory without the file.
 func (c *Config) writeProject(id string, file projectFile) error {
-	if !ValidID(id) {
+	if !validID(id) {
 		return fmt.Errorf("%q is not a valid project id: %w", id, ErrInvalidID)
 	}
 
@@ -310,21 +353,34 @@ func (c *Config) writeProject(id string, file projectFile) error {
 		return err
 	}
 
-	if err := os.MkdirAll(c.ProjectsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(c.projectsDir(), 0o755); err != nil {
 		return err
 	}
 
-	p := c.newProject(id)
+	// Every directory in the projects directory is a project, so the temporary
+	// one is outside of it.
+	temp, err := os.MkdirTemp(c.Dir, ".new-project-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(temp) }()
 
-	// Mkdir fails when the directory exists, so an existing project is never
+	staged := filepath.Join(temp, id)
+
+	if err := os.Mkdir(staged, 0o755); err != nil {
+		return err
+	}
+
+	if err := os.WriteFile(projectFilePath(staged), content.Bytes(), 0o644); err != nil {
+		return err
+	}
+
+	// Rename fails when the directory exists, so an existing project is never
 	// overwritten.
-	if err := os.Mkdir(p.Dir, 0o755); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("project %q: %w", id, ErrExists)
-		}
-
-		return err
+	err = os.Rename(staged, c.newProject(id).Dir)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("project %q: %w", id, ErrExists)
 	}
 
-	return os.WriteFile(p.File(), content.Bytes(), 0o644)
+	return err
 }

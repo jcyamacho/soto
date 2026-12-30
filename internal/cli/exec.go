@@ -19,10 +19,10 @@ func (a *app) execCommand() *cobra.Command {
 			"another. Without <branch>, uses the workspace of the current directory.\n" +
 			"The command receives no input. Its standard output goes to standard output,\n" +
 			"and its errors and the report of soto go to standard error.",
-		Args:                  execArgs,
+		Args:                  checkArgs(execArgs),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     a.completeBranches(branchesWithWorkspace),
-		RunE: a.run(func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			dash := cmd.ArgsLenAtDash()
 			command := args[dash:]
@@ -42,20 +42,20 @@ func (a *app) execCommand() *cobra.Command {
 				return err
 			}
 
-			ws, errs := workspace.Target(ctx, projects, p, branch, a.env.Dir)
-			if len(errs) > 0 {
-				return a.reportErrors(errs)
+			ws, err := workspace.Target(ctx, p, branch, a.env.Dir)
+			if err != nil {
+				return suggestCreate(err)
 			}
 
-			if !ws.Exec(ctx, a.env.Stdout, a.env.Stderr, commandEnviron(a.env.Environ), command) {
-				return errReported
-			}
+			runner := workspace.Runner{Environ: commandEnviron(a.env.Environ), Stdout: a.env.Stdout, Stderr: a.env.Stderr}
+			rep := newReport(a.env.Stderr, p)
+			ws.Exec(ctx, runner, command, rep.add)
 
-			return nil
-		}),
+			return rep.err()
+		},
 	}
 
-	addProjectFlag(a, cmd)
+	a.addProjectFlag(cmd)
 
 	return cmd
 }

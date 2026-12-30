@@ -13,17 +13,16 @@ import (
 
 func (a *app) createCommand() *cobra.Command {
 	var opts workspace.CreateOptions
-	var noSetup bool
 
 	cmd := &cobra.Command{
 		Use:   "create [-p <project>] [--base <ref>] [--no-fetch] [--no-setup] <branch>",
 		Short: "Create the workspace of a branch, or complete it",
 		Long: "Creates the workspace for <branch>, or completes it if part of it exists.\n" +
 			"Inside a Git repository that is not registered, create registers it first.",
-		Args:                  cobra.ExactArgs(1),
+		Args:                  checkArgs(cobra.ExactArgs(1)),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     a.completeBranches(branchesWithoutWorkspace),
-		RunE: a.run(func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			opts.Branch = args[0]
 
@@ -37,23 +36,29 @@ func (a *app) createCommand() *cobra.Command {
 				return err
 			}
 
-			plan, errs := workspace.PlanCreate(ctx, projects, p, opts)
-			if len(errs) > 0 {
-				return a.reportErrors(errs)
+			plan, err := workspace.PlanCreate(ctx, p, opts)
+			if err != nil {
+				return err
 			}
 
-			if !plan.Execute(ctx, a.env.Stderr, noSetup) {
-				return errReported
+			// Standard output carries only the workspace path, so the output of
+			// the setup scripts goes to standard error.
+			runner := workspace.Runner{Environ: commandEnviron(a.env.Environ), Stdout: a.env.Stderr, Stderr: a.env.Stderr}
+			rep := newReport(a.env.Stderr, p)
+			plan.Execute(ctx, runner, rep.add)
+
+			if err := rep.err(); err != nil {
+				return err
 			}
 
 			return a.arrive(plan.Dir)
-		}),
+		},
 	}
 
-	addProjectFlag(a, cmd)
+	a.addProjectFlag(cmd)
 	cmd.Flags().StringVar(&opts.Base, "base", "", "ref that a new branch starts from")
 	cmd.Flags().BoolVar(&opts.NoFetch, "no-fetch", false, "do not contact the remote")
-	cmd.Flags().BoolVar(&noSetup, "no-setup", false, "do not run setup scripts")
+	cmd.Flags().BoolVar(&opts.NoSetup, "no-setup", false, "do not run setup scripts")
 
 	return cmd
 }
@@ -64,10 +69,10 @@ func (a *app) switchCommand() *cobra.Command {
 		Short: "Change to the workspace of a branch",
 		Long: "With <branch>, changes to the workspace directory of that branch.\n" +
 			"Without <branch>, opens a picker of every workspace and source repository.",
-		Args:                  cobra.MaximumNArgs(1),
+		Args:                  checkArgs(cobra.MaximumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     a.completeBranches(branchesWithWorkspace),
-		RunE: a.run(func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, projects, err := a.load()
 			if err != nil {
 				return err
@@ -82,20 +87,16 @@ func (a *app) switchCommand() *cobra.Command {
 				return err
 			}
 
-			ws, found, err := workspace.Find(cmd.Context(), projects, p, args[0])
+			ws, err := workspace.Find(cmd.Context(), p, args[0])
 			if err != nil {
-				return err
-			}
-
-			if !found {
-				return fmt.Errorf("the workspace %q of project %q does not exist; create it with: soto create -p %s %s", args[0], p.ID, p.ID, args[0])
+				return suggestCreate(err)
 			}
 
 			return a.arrive(ws.Dir)
-		}),
+		},
 	}
 
-	addProjectFlag(a, cmd)
+	a.addProjectFlag(cmd)
 
 	return cmd
 }
@@ -120,7 +121,7 @@ func (a *app) pickDestination(cmd *cobra.Command, cfg *config.Config, projects c
 		return err
 	}
 
-	destinations, err := listDestinations(ctx, projects, selected)
+	destinations, err := listDestinations(ctx, selected)
 	if err != nil {
 		return err
 	}
@@ -130,9 +131,6 @@ func (a *app) pickDestination(cmd *cobra.Command, cfg *config.Config, projects c
 	}
 
 	index, err := a.env.Pick(ctx, destinationLabels(cfg, destinations))
-	if errors.Is(err, ErrPickAborted) {
-		return errReported
-	}
 	if err != nil {
 		return err
 	}
@@ -149,24 +147,11 @@ func (a *app) projectsOfFlag(cmd *cobra.Command, projects config.Projects) ([]co
 		return []config.Project{p}, err
 	}
 
-	var valid []config.Project
-	for _, p := range projects {
-		if p.Err == nil && membersAreValid(projects, p) {
-			valid = append(valid, p)
-		}
-	}
-
-	return valid, nil
+	return projects.Valid, nil
 }
 
-func membersAreValid(projects config.Projects, p config.Project) bool {
-	_, err := projects.Repositories(p)
-
-	return err == nil
-}
-
-func listDestinations(ctx context.Context, projects config.Projects, selected []config.Project) ([]destination, error) {
-	workspaces, err := workspace.List(ctx, projects, selected)
+func listDestinations(ctx context.Context, projects []config.Project) ([]destination, error) {
+	workspaces, err := workspace.List(ctx, projects)
 	if err != nil {
 		return nil, err
 	}
@@ -176,9 +161,9 @@ func listDestinations(ctx context.Context, projects config.Projects, selected []
 		destinations = append(destinations, destination{project: ws.Project.ID, name: ws.Branch, dir: ws.Dir})
 	}
 
-	for _, p := range selected {
-		if !p.IsGroup() {
-			destinations = append(destinations, destination{project: p.ID, name: "(source)", dir: p.Path})
+	for _, p := range projects {
+		if !p.Group {
+			destinations = append(destinations, destination{project: p.ID, name: "(source)", dir: p.Repos[0].Path})
 		}
 	}
 
@@ -209,10 +194,10 @@ func (a *app) removeCommand() *cobra.Command {
 		Short: "Remove the workspaces of branches",
 		Long: "Removes one or more workspaces of one project. After it removes a worktree,\n" +
 			"soto deletes the local branch only when no change would be lost.",
-		Args:                  cobra.MinimumNArgs(1),
+		Args:                  checkArgs(cobra.MinimumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     a.completeBranches(branchesWithWorkspace),
-		RunE: a.run(func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
 			switch {
@@ -232,20 +217,19 @@ func (a *app) removeCommand() *cobra.Command {
 				return err
 			}
 
-			plan, errs := workspace.PlanRemove(ctx, projects, p, args, a.env.Dir, opts)
-			if len(errs) > 0 {
-				return a.reportErrors(errs)
+			plan, err := workspace.PlanRemove(ctx, p, args, a.env.Dir, opts)
+			if err != nil {
+				return err
 			}
 
-			if !plan.Execute(ctx, a.env.Stderr) {
-				return errReported
-			}
+			rep := newReport(a.env.Stderr, p)
+			plan.Execute(ctx, rep.add)
 
-			return nil
-		}),
+			return rep.err()
+		},
 	}
 
-	addProjectFlag(a, cmd)
+	a.addProjectFlag(cmd)
 	cmd.Flags().BoolVar(&opts.Force, "force", false, "discard changes, untracked files, and files that soto did not create")
 	cmd.Flags().BoolVar(&keep, "keep-branches", false, "keep every branch")
 	cmd.Flags().BoolVar(&remove, "delete-branches", false, "delete every branch, also with commits that exist nowhere else")
@@ -259,9 +243,9 @@ func (a *app) listCommand() *cobra.Command {
 		Use:                   "list [-p <project>]",
 		Short:                 "List workspaces",
 		Long:                  "Lists workspaces, sorted by project and then by branch. Without -p, the list\ncontains the workspaces of all projects.",
-		Args:                  cobra.NoArgs,
+		Args:                  checkArgs(cobra.NoArgs),
 		DisableFlagsInUseLine: true,
-		RunE: a.run(func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 
 			_, projects, err := a.load()
@@ -274,7 +258,7 @@ func (a *app) listCommand() *cobra.Command {
 				return err
 			}
 
-			workspaces, err := workspace.List(ctx, projects, selected)
+			workspaces, err := workspace.List(ctx, selected)
 			if err != nil {
 				return err
 			}
@@ -291,10 +275,10 @@ func (a *app) listCommand() *cobra.Command {
 			}
 
 			return writeTable(a.env.Stdout, rows)
-		}),
+		},
 	}
 
-	addProjectFlag(a, cmd)
+	a.addProjectFlag(cmd)
 
 	return cmd
 }

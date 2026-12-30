@@ -76,6 +76,14 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	t.Parallel()
 
+	return newSerialWorld(t)
+}
+
+// newSerialWorld is newWorld for a test that changes the environment of the
+// test process, which a parallel test cannot do.
+func newSerialWorld(t *testing.T) *world {
+	t.Helper()
+
 	home := t.TempDir()
 
 	return &world{

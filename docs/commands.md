@@ -63,8 +63,8 @@ reported in `refs/remotes/<remote>/HEAD`, as `git remote set-head` does.
 `soto remove` reads that record.
 
 Several `create` commands can run at the same time in one repository. When a
-fetch or a change of the Git settings collides with another process, soto
-tries it again.
+fetch, a change of the Git settings, or the creation of a worktree collides
+with another process, soto tries it again.
 
 #### Without a connection
 
@@ -106,6 +106,10 @@ If a repository fails in this step, soto continues with the other
 repositories, reports the failed one as `failed`, and exits with code 1. soto
 does not undo what it created. Running the same command again completes the
 workspace.
+
+When soto receives an interrupt or a termination signal while Git adds a
+worktree, soto deletes the incomplete worktree and keeps its branch. The next
+run then creates the worktree again and reports it as `reused`.
 
 ### The base of a new branch
 
@@ -197,6 +201,8 @@ nothing, in these cases:
 - A workspace does not exist.
 - The current directory is inside a workspace.
 - A worktree of a workspace has uncommitted changes or untracked files.
+- The directory of a member worktree was deleted, but Git still lists the
+  worktree. soto then cannot check whether it had initialized submodules.
 - A worktree of a workspace contains initialized submodules. Git deletes their
   repositories together with the worktree, so unpushed commits would be lost.
 - A member worktree of a group workspace is on another branch than the
@@ -205,8 +211,8 @@ nothing, in these cases:
   create. soto created the member worktrees and the links to the entries of
   the `files` directory.
 
-`--force` allows removal in the last four cases. soto then discards the
-changes, the submodules, and the other files. `--force` does not change the first two cases.
+`--force` allows removal in all cases except the first two. soto then discards
+the changes, the submodules, and the other files.
 
 ### Step 2: remove
 
@@ -295,8 +301,8 @@ from Git. soto ignores directories that are not workspaces.
 | STATE   | `clean`, `dirty`, or `incomplete`   |
 | PATH    | Workspace directory                 |
 
-A workspace is `incomplete` when a member worktree is missing or is on another
-branch. Otherwise it is `dirty` when any worktree has uncommitted changes or
+A workspace is `incomplete` when a member worktree or its directory is missing,
+or when a member worktree is on another branch. Otherwise it is `dirty` when any worktree has uncommitted changes or
 untracked files.
 
 ## `soto exec`

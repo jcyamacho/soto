@@ -313,3 +313,24 @@ func TestRemoveRefusesSubmodulesWithoutForce(t *testing.T) {
 
 	wantContains(t, w.ok(api, "remove", "--force", "x").stderr, "branch deleted")
 }
+
+func TestRemoveRequiresForceForDeletedWorktreeDirectory(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group("checkout", api, web)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+
+	if err := os.RemoveAll(w.workspace("checkout", "x", "web")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "its directory is missing; pass --force to remove it")
+	wantEqual(t, exists(w.workspace("checkout", "x", "api")), true)
+
+	res = w.ok(w.home, "remove", "-p", "checkout", "--force", "x")
+	wantContains(t, res.stderr, "api  removed  x, branch deleted")
+	wantContains(t, res.stderr, "web  removed  x, branch deleted")
+	wantEqual(t, exists(w.workspace("checkout", "x")), false)
+	wantEqual(t, hasBranch(web, "x"), false)
+}

@@ -10,14 +10,22 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// ErrNotRepository matches the error of a git command that refused to use its
+// directory as a repository. It does not match when git could not run or was
+// stopped, because that says nothing about the directory.
+var ErrNotRepository = errors.New("not a Git repository")
 
 // Error reports a git command that failed.
 type Error struct {
 	Args   []string
 	Stderr string
 	Err    error
+
+	notRepository bool
 }
 
 func (e *Error) Error() string {
@@ -30,6 +38,26 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
+
+// Is makes errors.Is find ErrNotRepository.
+func (e *Error) Is(target error) bool {
+	return target == ErrNotRepository && e.notRepository
+}
+
+// refused reports whether git ran and ended with an error. It is false when git
+// could not run or was stopped.
+func refused(err error) bool {
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+
+	return ok && exitErr.Exited()
+}
+
+// stopped reports whether a signal ended git.
+func stopped(err error) bool {
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+
+	return ok && !exitErr.Exited()
+}
 
 // Repo runs git inside Dir, which is a repository or one of its worktrees.
 type Repo struct {
@@ -54,19 +82,19 @@ type RemoteInfo struct {
 	Branches      map[string]bool
 }
 
-func run(ctx context.Context, dir string, readOnly bool, args ...string) (string, error) {
+// run runs git in dir with the environment in environ, or with the environment
+// of soto when environ is nil.
+func run(ctx context.Context, dir string, environ []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-
-	if readOnly {
-		// Without this, a read can take a lock in the repository and collide
-		// with another git command that the user runs.
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	}
+	cmd.Env = environ
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// Git removes its lock files and an incomplete worktree when it receives
+	// SIGTERM. It cannot do that when it is killed at once.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	// A program that git started, such as ssh, can keep the output open after
 	// git ended or was killed. Without a limit, Run would wait for it.
 	cmd.WaitDelay = time.Second
@@ -80,11 +108,13 @@ func run(ctx context.Context, dir string, readOnly bool, args ...string) (string
 }
 
 func (r Repo) read(ctx context.Context, args ...string) (string, error) {
-	return run(ctx, r.Dir, true, args...)
+	// Without this variable, a read can take a lock in the repository and
+	// collide with another git command that the user runs.
+	return run(ctx, r.Dir, append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), args...)
 }
 
 func (r Repo) write(ctx context.Context, args ...string) (string, error) {
-	return run(ctx, r.Dir, false, args...)
+	return run(ctx, r.Dir, nil, args...)
 }
 
 const (
@@ -96,7 +126,13 @@ const (
 	// file of the repository. Git fails at once when another process has the
 	// lock of that file.
 	configAttempts = 40
-	retryPause     = 25 * time.Millisecond
+	// worktreeAttempts is how often soto tries to add a worktree. Git fails
+	// when it reads the entry of a worktree that another process is adding.
+	worktreeAttempts = 3
+	// discardAttempts is how often soto tries to delete the directory of an
+	// interrupted worktree. A program that git started can still write to it.
+	discardAttempts = 40
+	retryPause      = 25 * time.Millisecond
 )
 
 // writeShared runs a command that can collide with another git process in the
@@ -105,7 +141,7 @@ func (r Repo) writeShared(ctx context.Context, attempts int, args ...string) err
 	_, err := r.write(ctx, args...)
 
 	for range attempts - 1 {
-		if err == nil || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil || stopped(err) {
 			break
 		}
 
@@ -132,22 +168,36 @@ func answer(err error) (bool, error) {
 }
 
 // ValidBranchName reports whether name is a valid Git branch name.
-func ValidBranchName(ctx context.Context, name string) bool {
-	out, err := run(ctx, "", true, "check-ref-format", "--branch", name)
+func ValidBranchName(ctx context.Context, name string) (bool, error) {
+	out, err := Repo{}.read(ctx, "check-ref-format", "--branch", name)
+	if refused(err) {
+		return false, nil
+	}
 
 	// The command expands references such as "@{-1}". Those are not names.
-	return err == nil && out == name
+	return out == name, err
+}
+
+// readRepository runs a command that git refuses only when Dir is not a
+// repository that it can use. The error then matches ErrNotRepository.
+func (r Repo) readRepository(ctx context.Context, args ...string) (string, error) {
+	out, err := r.read(ctx, args...)
+	if gitErr, ok := errors.AsType[*Error](err); ok {
+		gitErr.notRepository = refused(err)
+	}
+
+	return out, err
 }
 
 // CommonDir returns the directory that all worktrees of the repository at dir
 // share.
 func CommonDir(ctx context.Context, dir string) (string, error) {
-	return run(ctx, dir, true, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return Repo{Dir: dir}.readRepository(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 // Worktrees lists the worktrees of the repository. The main worktree is first.
 func (r Repo) Worktrees(ctx context.Context) ([]Worktree, error) {
-	out, err := r.read(ctx, "worktree", "list", "--porcelain", "-z")
+	out, err := r.readRepository(ctx, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +333,7 @@ func (r Repo) Fetch(ctx context.Context, remote string, branches ...string) erro
 	// A clone made with --single-branch or --depth fetches only its
 	// configured branches, so the fetch above created no ref for the others.
 	for _, branch := range missing {
-		if err := r.writeShared(ctx, configAttempts, "remote", "set-branches", "--add", remote, branch); err != nil {
+		if err := r.writeShared(ctx, configAttempts, "remote", "set-branches", "--add", "--end-of-options", remote, branch); err != nil {
 			return err
 		}
 	}
@@ -292,7 +342,14 @@ func (r Repo) Fetch(ctx context.Context, remote string, branches ...string) erro
 }
 
 func (r Repo) fetch(ctx context.Context, remote string, branches []string) error {
-	args := append([]string{"fetch", "--quiet", remote}, branches...)
+	args := []string{"fetch", "--quiet", remote}
+
+	// Git prefers a tag when the remote has a tag and a branch with the same
+	// short name. The remote chooses the name of its default branch, and a short
+	// name that starts with "-" would be an option.
+	for _, branch := range branches {
+		args = append(args, LocalRef(branch))
+	}
 
 	return r.writeShared(ctx, fetchAttempts, args...)
 }
@@ -323,39 +380,75 @@ func (r Repo) ResolveCommit(ctx context.Context, ref string) (string, bool, erro
 
 // RemoteDefaultBranch returns the default branch that Git recorded locally for
 // the remote. The boolean is false when there is no record.
-func (r Repo) RemoteDefaultBranch(ctx context.Context, remote string) (string, bool) {
-	out, err := r.read(ctx, "symbolic-ref", "--quiet", RemoteRef(remote, "HEAD"))
-	if err != nil {
-		return "", false
+func (r Repo) RemoteDefaultBranch(ctx context.Context, remote string) (string, bool, error) {
+	return r.symbolicRef(ctx, RemoteRef(remote, "HEAD"), RemoteRef(remote, ""))
+}
+
+// symbolicRef returns the target of a symbolic ref without the prefix. The
+// boolean is false when the ref is not symbolic or its target has another
+// prefix.
+func (r Repo) symbolicRef(ctx context.Context, ref, prefix string) (string, bool, error) {
+	// The option --short would print "heads/<branch>" when a tag has the same
+	// name.
+	out, err := r.read(ctx, "symbolic-ref", "--quiet", ref)
+
+	symbolic, err := answer(err)
+	if err != nil || !symbolic {
+		return "", false, err
 	}
 
-	return strings.CutPrefix(out, RemoteRef(remote, ""))
+	target, ok := strings.CutPrefix(out, prefix)
+	if !ok {
+		return "", false, nil
+	}
+
+	return target, true, nil
 }
 
 // SetRemoteDefaultBranch records the default branch of the remote locally. The
 // remote-tracking ref of the branch must exist.
 func (r Repo) SetRemoteDefaultBranch(ctx context.Context, remote, branch string) error {
-	_, err := r.write(ctx, "remote", "set-head", remote, branch)
+	_, err := r.write(ctx, "remote", "set-head", "--end-of-options", remote, branch)
 
 	return err
 }
 
 // CurrentBranch returns the branch that is checked out in Dir. The boolean is
 // false when HEAD is detached.
-func (r Repo) CurrentBranch(ctx context.Context) (string, bool) {
-	// The option --short would print "heads/<branch>" when a tag has the same
-	// name.
-	out, err := r.read(ctx, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil {
-		return "", false
-	}
-
-	return strings.CutPrefix(out, LocalRef(""))
+func (r Repo) CurrentBranch(ctx context.Context) (string, bool, error) {
+	return r.symbolicRef(ctx, "HEAD", LocalRef(""))
 }
 
-// AddWorktree adds a worktree at dir for an existing local branch.
+// AddWorktree adds a worktree at dir for an existing local branch. dir must
+// not exist or must be empty: when git is stopped, AddWorktree deletes dir,
+// because Git reports an incomplete worktree like a complete one.
 func (r Repo) AddWorktree(ctx context.Context, dir, branch string) error {
-	_, err := r.write(ctx, "worktree", "add", dir, branch)
+	err := r.writeShared(ctx, worktreeAttempts, "worktree", "add", dir, branch)
+	if !stopped(err) {
+		return err
+	}
+
+	// ctx is canceled in the usual case, and the cleanup must still run.
+	return errors.Join(err, r.discardWorktree(context.WithoutCancel(ctx), dir))
+}
+
+func (r Repo) discardWorktree(ctx context.Context, dir string) error {
+	// Git locks a worktree while it adds it, and removes a locked worktree only
+	// when the option is given twice. The command fails when Git already
+	// removed its entry of the worktree.
+	_, _ = r.write(ctx, "worktree", "remove", "--force", "--force", dir)
+
+	err := os.RemoveAll(dir)
+
+	for range discardAttempts - 1 {
+		if err == nil {
+			break
+		}
+
+		time.Sleep(retryPause)
+
+		err = os.RemoveAll(dir)
+	}
 
 	return err
 }
@@ -368,17 +461,31 @@ func (r Repo) AddTrackingWorktree(ctx context.Context, dir, branch, remote strin
 	// With --track, Git writes the upstream to the config file in the same
 	// command. If that file is locked, the command fails after it created the
 	// branch, and a second attempt cannot create it again.
-	if err := r.AddNewBranchWorktree(ctx, dir, branch, start); err != nil {
+	if err := r.createBranch(ctx, branch, start); err != nil {
 		return err
 	}
 
-	return r.writeShared(ctx, configAttempts, "branch", "--quiet", "--set-upstream-to="+start, branch)
+	if err := r.writeShared(ctx, configAttempts, "branch", "--quiet", "--set-upstream-to="+start, branch); err != nil {
+		return err
+	}
+
+	return r.AddWorktree(ctx, dir, branch)
 }
 
 // AddNewBranchWorktree adds a worktree at dir on a new branch that starts at
 // start and has no upstream.
 func (r Repo) AddNewBranchWorktree(ctx context.Context, dir, branch, start string) error {
-	_, err := r.write(ctx, "worktree", "add", "--no-track", "-b", branch, dir, start)
+	// With "git worktree add -b", a second attempt would fail because the first
+	// one already created the branch.
+	if err := r.createBranch(ctx, branch, start); err != nil {
+		return err
+	}
+
+	return r.AddWorktree(ctx, dir, branch)
+}
+
+func (r Repo) createBranch(ctx context.Context, branch, start string) error {
+	_, err := r.write(ctx, "branch", "--no-track", branch, start)
 
 	return err
 }
@@ -439,10 +546,12 @@ func (r Repo) IsAncestor(ctx context.Context, commit, tip string) (bool, error) 
 
 // Upstream returns the full ref name of the upstream of a local branch. The
 // boolean is false when the branch has no upstream or the upstream is gone.
-func (r Repo) Upstream(ctx context.Context, branch string) (string, bool) {
+func (r Repo) Upstream(ctx context.Context, branch string) (string, bool, error) {
 	out, err := r.read(ctx, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", branch+"@{upstream}")
 
-	return out, err == nil && out != ""
+	ok, err := answer(err)
+
+	return out, ok && out != "", err
 }
 
 // MergeAddsNothing reports whether merging branch into base would leave the

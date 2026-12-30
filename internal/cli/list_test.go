@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -39,4 +40,20 @@ func TestListShowsStateOfWorkspaces(t *testing.T) {
 
 	res = w.ok(w.home, "list", "-p", "checkout")
 	wantEqual(t, strings.Count(res.stdout, "\n"), 2)
+}
+
+func TestListShowsWorkspaceWithDeletedWorktreeDirectoryAsIncomplete(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group("checkout", api, web)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+
+	// Git still lists the worktree after its directory is deleted.
+	if err := os.RemoveAll(w.workspace("checkout", "x", "web")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := w.ok(w.home, "list")
+
+	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "checkout x incomplete")
 }

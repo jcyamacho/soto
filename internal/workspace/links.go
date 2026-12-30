@@ -11,7 +11,7 @@ import (
 // linkFiles creates a symbolic link in dir for every entry directly inside
 // filesDir. It never replaces an existing file: it returns a warning for each
 // destination that exists and is not that link.
-func linkFiles(filesDir, dir string) (warnings []string, err error) {
+func linkFiles(filesDir, dir string) (warnings []error, err error) {
 	entries, err := os.ReadDir(filesDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -27,7 +27,7 @@ func linkFiles(filesDir, dir string) (warnings []string, err error) {
 		err := os.Symlink(target, link)
 		if errors.Is(err, fs.ErrExist) {
 			if current, readErr := os.Readlink(link); readErr != nil || current != target {
-				warnings = append(warnings, fmt.Sprintf("%s exists, so soto did not link %s", link, target))
+				warnings = append(warnings, fmt.Errorf("%s exists, so soto did not link %s", link, target))
 			}
 
 			continue

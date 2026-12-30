@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -24,7 +26,7 @@ func (a *app) projectCommand() *cobra.Command {
 		Use:   "project",
 		Short: "Register and inspect projects",
 		Args:  cobra.ArbitraryArgs,
-		RunE:  a.run(helpOrUnknown),
+		RunE:  helpOrUnknown,
 	}
 
 	cmd.AddCommand(a.projectAddCommand(), a.projectListCommand(), a.projectSetupCommand())
@@ -43,10 +45,10 @@ func (a *app) projectAddCommand() *cobra.Command {
 		Long: "The first form registers the repository at <path> as a repository project.\n" +
 			"<path> defaults to the current directory, and --id defaults to the directory name.\n" +
 			"The second form registers a group project of registered repository projects.",
-		Args:                  cobra.MaximumNArgs(1),
+		Args:                  checkArgs(cobra.MaximumNArgs(1)),
 		DisableFlagsInUseLine: true,
-		RunE: a.run(func(cmd *cobra.Command, args []string) error {
-			cfg, projects, err := a.load()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(a.env.Getenv, a.env.Home)
 			if err != nil {
 				return err
 			}
@@ -59,7 +61,14 @@ func (a *app) projectAddCommand() *cobra.Command {
 					return usageErrorf("a group project needs --id")
 				}
 
-				return a.addGroup(cfg, projects, id, members)
+				p, err := cfg.AddGroup(id, members)
+				if err != nil {
+					return err
+				}
+
+				logf(a.env.Stderr, "registered project %q with members %s", p.ID, strings.Join(members, ", "))
+
+				return nil
 			}
 
 			dir := a.env.Dir
@@ -81,10 +90,10 @@ func (a *app) projectAddCommand() *cobra.Command {
 				return err
 			}
 
-			logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(p.Path))
+			logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(source))
 
 			return nil
-		}),
+		},
 	}
 
 	cmd.Flags().StringVar(&id, "id", "", "id of the new project")
@@ -102,40 +111,12 @@ func absolute(base, path string) string {
 	return filepath.Join(base, path)
 }
 
-func (a *app) addGroup(cfg *config.Config, projects config.Projects, id string, members []string) error {
-	seen := map[string]bool{}
-
-	for _, member := range members {
-		p, err := projects.Get(member)
-
-		switch {
-		case err != nil:
-			return err
-		case p.IsGroup():
-			return fmt.Errorf("member %q is a group project, and a member must be a repository project", member)
-		case seen[member]:
-			return fmt.Errorf("member %q is listed twice", member)
-		}
-
-		seen[member] = true
-	}
-
-	p, err := cfg.AddGroup(id, members)
-	if err != nil {
-		return err
-	}
-
-	logf(a.env.Stderr, "registered project %q with members %s", p.ID, strings.Join(p.Members, ", "))
-
-	return nil
-}
-
 func (a *app) projectListCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List the registered projects",
-		Args:  cobra.NoArgs,
-		RunE: a.run(func(cmd *cobra.Command, _ []string) error {
+		Args:  checkArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, projects, err := a.load()
 			if err != nil {
 				return err
@@ -143,39 +124,46 @@ func (a *app) projectListCommand() *cobra.Command {
 
 			rows := [][]string{{"PROJECT", "FORM", "SOURCE", "STATE"}}
 
-			for _, p := range projects {
-				form, source, state := describeProject(p)
-				rows = append(rows, []string{p.ID, form, source, state})
+			for _, p := range projects.Valid {
+				rows = append(rows, projectRow(p))
 			}
+
+			for _, p := range projects.Invalid {
+				rows = append(rows, []string{p.ID, "-", "-", "invalid"})
+			}
+
+			slices.SortFunc(rows[1:], func(a, b []string) int { return cmp.Compare(a[0], b[0]) })
 
 			if err := writeTable(a.env.Stdout, rows); err != nil {
 				return err
 			}
 
-			for _, p := range projects {
-				if p.Err != nil {
-					logf(a.env.Stderr, "soto: %v", p.Err)
-				}
+			for _, p := range projects.Invalid {
+				logf(a.env.Stderr, "soto: %v", p.Err)
 			}
 
 			return nil
-		}),
+		},
 	}
 }
 
-func describeProject(p config.Project) (form, source, state string) {
-	switch {
-	case p.Err != nil:
-		return "-", "-", "invalid"
-	case p.IsGroup():
-		return "group", strings.Join(p.Members, ","), "ok"
+// projectRow returns the row of a valid project in the project list.
+func projectRow(p config.Project) []string {
+	if p.Group {
+		ids := make([]string, 0, len(p.Repos))
+		for _, repo := range p.Repos {
+			ids = append(ids, repo.ID)
+		}
+
+		return []string{p.ID, "group", strings.Join(ids, ","), "ok"}
 	}
 
-	if _, err := os.Stat(p.Path); err != nil {
-		return "repository", p.Path, "missing"
+	path, state := p.Repos[0].Path, "ok"
+	if _, err := os.Stat(path); err != nil {
+		state = "missing"
 	}
 
-	return "repository", p.Path, "ok"
+	return []string{p.ID, "repository", path, state}
 }
 
 func (a *app) projectSetupCommand() *cobra.Command {
@@ -185,9 +173,9 @@ func (a *app) projectSetupCommand() *cobra.Command {
 		Long: "Opens the setup script of a repository project in the editor named by\n" +
 			"$VISUAL or $EDITOR. If the script does not exist, soto first creates it\n" +
 			"from a template and makes it executable.",
-		Args:                  cobra.NoArgs,
+		Args:                  checkArgs(cobra.NoArgs),
 		DisableFlagsInUseLine: true,
-		RunE: a.run(func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, projects, err := a.load()
 			if err != nil {
 				return err
@@ -198,11 +186,11 @@ func (a *app) projectSetupCommand() *cobra.Command {
 				return err
 			}
 
-			if p.IsGroup() {
+			if p.Group {
 				return fmt.Errorf("project %q is a group project, and only a repository project has a setup script", p.ID)
 			}
 
-			script := p.SetupScript()
+			script := p.Repos[0].SetupScript()
 
 			if _, err := os.Stat(script); errors.Is(err, fs.ErrNotExist) {
 				if err := os.WriteFile(script, setupTemplate, 0o755); err != nil {
@@ -211,10 +199,10 @@ func (a *app) projectSetupCommand() *cobra.Command {
 			}
 
 			return a.edit(cmd, script)
-		}),
+		},
 	}
 
-	addProjectFlag(a, cmd)
+	a.addProjectFlag(cmd)
 
 	return cmd
 }

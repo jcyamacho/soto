@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,34 +47,32 @@ type removal struct {
 }
 
 // PlanRemove runs the check step of remove for the workspace of every branch.
-// It changes nothing. It returns every failed check.
-func PlanRemove(ctx context.Context, projects config.Projects, p config.Project, branches []string, cwd string, opts RemoveOptions) (*RemovePlan, []error) {
+// cwd is the current directory, which must not be inside a workspace that
+// remove deletes. PlanRemove changes nothing. The error joins every failed
+// check.
+func PlanRemove(ctx context.Context, p config.Project, branches []string, cwd string, opts RemoveOptions) (*RemovePlan, error) {
 	plan := &RemovePlan{project: p, opts: opts}
 
 	var errs []error
 
 	for _, branch := range uniqueBranches(branches) {
-		ws, found, err := Find(ctx, projects, p, branch)
-		if err != nil {
-			return nil, []error{err}
-		}
-
-		if !found {
-			errs = append(errs, fmt.Errorf("the workspace %q of project %q does not exist", branch, p.ID))
+		ws, err := Find(ctx, p, branch)
+		if _, missing := errors.AsType[*NotFoundError](err); missing {
+			errs = append(errs, err)
 
 			continue
 		}
-
-		item, itemErrs := checkRemoval(ctx, ws, cwd, opts.Force)
-		for _, err := range itemErrs {
-			errs = append(errs, fmt.Errorf("%s: %w", branch, err))
+		if err != nil {
+			return nil, err
 		}
 
+		item, err := checkRemoval(ctx, ws, cwd, opts.Force)
+		errs = append(errs, err)
 		plan.items = append(plan.items, item)
 	}
 
-	if len(errs) > 0 {
-		return nil, errs
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
 	}
 
 	return plan, nil
@@ -92,7 +89,9 @@ func uniqueBranches(branches []string) []string {
 	return unique
 }
 
-func checkRemoval(ctx context.Context, ws Workspace, cwd string, force bool) (removal, []error) {
+// checkRemoval runs the checks of one workspace. The error joins every failed
+// check, and each one names the branch.
+func checkRemoval(ctx context.Context, ws Workspace, cwd string, force bool) (removal, error) {
 	item := removal{ws: ws}
 
 	var errs []error
@@ -102,42 +101,74 @@ func checkRemoval(ctx context.Context, ws Workspace, cwd string, force bool) (re
 	}
 
 	for _, member := range ws.Members {
-		if !member.Worktree {
-			continue
-		}
-
-		if !member.on(ws.Branch) && !force {
-			errs = append(errs, fmt.Errorf("the worktree %s is on %s; pass --force to remove it", member.Dir, checkout(member)))
-		}
-
-		dirty, err := git.Repo{Dir: member.Dir}.IsDirty(ctx)
-		if err != nil {
-			errs = append(errs, err)
-
-			continue
-		}
-
-		if dirty && !force {
-			errs = append(errs, fmt.Errorf("the worktree %s has uncommitted changes or untracked files; pass --force to discard them", member.Dir))
-		}
-
-		hasSubmodules, err := git.Repo{Dir: member.Dir}.HasSubmodules(ctx)
-		if err != nil {
-			errs = append(errs, err)
-		}
-
-		if hasSubmodules && !force {
-			errs = append(errs, fmt.Errorf("the worktree %s contains initialized submodules, whose unpushed commits would be lost; pass --force to remove it", member.Dir))
+		if member.Worktree {
+			errs = append(errs, checkWorktreeRemoval(ctx, ws, member)...)
 		}
 	}
 
-	if !ws.Project.IsGroup() {
-		return item, errs
+	if ws.Project.Group {
+		links, err := checkDirRemoval(ws)
+		item.links = links
+		errs = append(errs, err)
 	}
 
+	if force {
+		errs = slices.DeleteFunc(errs, func(err error) bool {
+			_, skipped := errors.AsType[*ForceError](err)
+
+			return skipped
+		})
+	}
+
+	return item, joinChecks(ws.Branch, errs...)
+}
+
+// checkWorktreeRemoval returns every reason to keep one worktree.
+func checkWorktreeRemoval(ctx context.Context, ws Workspace, member Member) []error {
+	var errs []error
+
+	if !member.on(ws.Branch) {
+		errs = append(errs, &ForceError{Reason: fmt.Sprintf("the worktree %s is on %s", member.Dir, member.checkout())})
+	}
+
+	// Without the directory, soto cannot check for submodules, and Git would
+	// delete their repositories.
+	if member.dirMissing() {
+		return append(errs, &ForceError{Reason: fmt.Sprintf("the worktree %s is registered in Git but its directory is missing", member.Dir)})
+	}
+
+	worktree := git.Repo{Dir: member.Dir}
+
+	dirty, err := worktree.IsDirty(ctx)
+	if err != nil {
+		return append(errs, err)
+	}
+
+	if dirty {
+		errs = append(errs, &ForceError{
+			Reason:   fmt.Sprintf("the worktree %s has uncommitted changes or untracked files", member.Dir),
+			Discards: true,
+		})
+	}
+
+	hasSubmodules, err := worktree.HasSubmodules(ctx)
+	if err != nil {
+		return append(errs, err)
+	}
+
+	if hasSubmodules {
+		errs = append(errs, &ForceError{Reason: fmt.Sprintf("the worktree %s contains initialized submodules, whose unpushed commits would be lost", member.Dir)})
+	}
+
+	return errs
+}
+
+// checkDirRemoval returns the links that soto created in the directory of a
+// group workspace. It fails when the directory contains other files.
+func checkDirRemoval(ws Workspace) (links []string, err error) {
 	entries, err := os.ReadDir(ws.Dir)
 	if err != nil {
-		return item, append(errs, err)
+		return nil, err
 	}
 
 	var foreign []string
@@ -148,218 +179,199 @@ func checkRemoval(ctx context.Context, ws Workspace, cwd string, force bool) (re
 		switch {
 		case slices.ContainsFunc(ws.Members, func(m Member) bool { return m.Worktree && m.Dir == path }):
 		case isProjectLink(ws.Project.FilesDir(), path):
-			item.links = append(item.links, path)
+			links = append(links, path)
 		default:
 			foreign = append(foreign, entry.Name())
 		}
 	}
 
-	if len(foreign) > 0 && !force {
-		errs = append(errs, fmt.Errorf("%s contains files that soto did not create (%s); pass --force to discard them", ws.Dir, strings.Join(foreign, ", ")))
+	if len(foreign) > 0 {
+		return links, &ForceError{
+			Reason:   fmt.Sprintf("%s contains files that soto did not create (%s)", ws.Dir, strings.Join(foreign, ", ")),
+			Discards: true,
+		}
 	}
 
-	return item, errs
-}
-
-func checkout(member Member) string {
-	if member.Branch == "" {
-		return "a detached HEAD"
-	}
-
-	return fmt.Sprintf("branch %q", member.Branch)
+	return links, nil
 }
 
 // Execute removes the worktrees, the links, and the workspace directories,
-// and deletes branches according to the branch policy. It writes the report
-// to stderr and reports whether every repository succeeded. Running remove
-// again completes a removal that failed for one repository.
-func (p *RemovePlan) Execute(ctx context.Context, stderr io.Writer) bool {
-	ok := true
-
+// and deletes branches according to the branch policy. It continues after a
+// failure, and running remove again completes the removal.
+func (p *RemovePlan) Execute(ctx context.Context, report func(Result)) {
 	for _, item := range p.items {
-		rep := newReport(stderr, repos(item.ws))
-		removed := true
-
-		for _, member := range item.ws.Members {
-			if !member.Worktree {
-				continue
-			}
-
-			detail, err := p.removeMember(ctx, item.ws, member)
-			if err != nil {
-				rep.line(member.Repo.ID, "failed", err.Error())
-				removed = false
-
-				continue
-			}
-
-			rep.line(member.Repo.ID, "removed", detail)
-		}
-
-		// A failed member keeps its worktree, so the directory stays for the
-		// next run.
-		if removed && p.project.IsGroup() {
-			if err := p.removeDir(item); err != nil {
-				rep.notef("soto: %v", err)
-				removed = false
-			}
-		}
-
-		ok = ok && removed
+		p.removeWorkspace(ctx, item, report)
 	}
 
 	// os.Remove deletes only an empty directory, so this removes the
 	// directory of the project when its last workspace is gone.
 	_ = os.Remove(p.project.WorkspacesDir())
-
-	return ok
 }
 
-func repos(ws Workspace) []config.Project {
-	repos := make([]config.Project, 0, len(ws.Members))
-	for _, member := range ws.Members {
-		repos = append(repos, member.Repo)
+func (p *RemovePlan) removeWorkspace(ctx context.Context, item removal, report func(Result)) {
+	complete := true
+
+	for _, member := range item.ws.Members {
+		if !member.Worktree {
+			continue
+		}
+
+		result := p.removeMember(ctx, item.ws, member)
+		report(result)
+
+		complete = complete && !result.Failed()
 	}
 
-	return repos
+	// A failed member keeps its worktree, so the directory stays for the next
+	// run.
+	if !complete || !p.project.Group {
+		return
+	}
+
+	if err := p.removeDir(item); err != nil {
+		report(failed("", err))
+	}
 }
 
-func (p *RemovePlan) removeMember(ctx context.Context, ws Workspace, member Member) (string, error) {
-	r := git.Repo{Dir: member.Repo.Path}
+func (p *RemovePlan) removeMember(ctx context.Context, ws Workspace, member Member) Result {
+	s := newSource(member.Repo)
 
-	if err := r.RemoveWorktree(ctx, member.Dir, p.opts.Force); err != nil {
-		return "", err
+	if err := s.git.RemoveWorktree(ctx, member.Dir, p.opts.Force); err != nil {
+		return failed(s.ID, err)
 	}
+
+	result := Result{RepoID: s.ID, Status: StatusRemoved, Branch: member.Branch}
 
 	// A worktree that the user moved to another branch does not decide about
 	// the branch of the workspace or about its own branch.
 	if !member.on(ws.Branch) {
-		return fmt.Sprintf("worktree on %s", checkout(member)), nil
+		result.Outcome = BranchNotConsidered
+
+		return result
 	}
 
-	remove, note, err := decideBranch(ctx, r, member.Repo, ws.Branch, p.opts.Branches)
-	if err == nil && remove {
-		err = r.DeleteBranch(ctx, ws.Branch)
+	outcome, err := s.decideBranch(ctx, ws.Branch, p.opts.Branches)
+	if err == nil && outcome == BranchDeleted {
+		err = s.git.DeleteBranch(ctx, ws.Branch)
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("removed the worktree, but not the branch %q: %w", ws.Branch, err)
+		return failed(s.ID, fmt.Errorf("removed the worktree, but not the branch %q: %w", ws.Branch, err))
 	}
 
-	return fmt.Sprintf("%s, branch %s", ws.Branch, note), nil
+	result.Outcome = outcome
+
+	return result
 }
 
-// decideBranch reports whether remove deletes the local branch, and the note
-// for the report.
-func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch string, policy BranchPolicy) (remove bool, note string, err error) {
-	base, err := findBase(ctx, r, repo)
+// BranchOutcome says what remove did with the local branch of a worktree.
+type BranchOutcome int
+
+const (
+	// BranchDeleted is the outcome of a branch whose deletion loses no change,
+	// or that the user wants to delete.
+	BranchDeleted BranchOutcome = iota + 1
+	// BranchKept is the outcome of a branch that the user wants to keep.
+	BranchKept
+	// BranchUnmerged is the outcome of a branch with changes that exist nowhere
+	// else.
+	BranchUnmerged
+	// BranchIsBase is the outcome of a branch with the name of the base branch.
+	BranchIsBase
+	// BranchBaseUnknown is the outcome of a branch that could be the base
+	// branch.
+	BranchBaseUnknown
+	// BranchNotConsidered is the outcome when the worktree was on another branch
+	// than the workspace. soto keeps both branches.
+	BranchNotConsidered
+)
+
+// decideBranch returns what remove must do with a local branch.
+func (s source) decideBranch(ctx context.Context, branch string, policy BranchPolicy) (BranchOutcome, error) {
+	base, known, err := s.recordedBase(ctx)
 	if err != nil {
-		return false, "", err
+		return 0, err
 	}
 
 	switch {
-	case branch == base.branch:
-		return false, "kept (base branch)", nil
+	case branch == base.name:
+		return BranchIsBase, nil
 	case policy == BranchesKeep:
-		return false, "kept", nil
-	case base.unknown:
-		return false, "kept (unknown base)", nil
+		return BranchKept, nil
+	case !known:
+		return BranchBaseUnknown, nil
 	case policy == BranchesDelete:
-		return true, "deleted", nil
+		return BranchDeleted, nil
 	}
 
-	merged, err := branchIsMerged(ctx, r, base.ref, branch)
+	merged, err := s.branchIsMerged(ctx, base, branch)
 	if err != nil {
-		return false, "", err
+		return 0, err
 	}
 
 	if !merged {
-		return false, "kept (unmerged)", nil
+		return BranchUnmerged, nil
 	}
 
-	return true, "deleted", nil
+	return BranchDeleted, nil
 }
 
-// baseBranch is the branch that remove compares a branch with. It is empty
-// when a repository that uses no remote has a detached HEAD and no key base.
-type baseBranch struct {
-	branch string
-	// ref is the full ref name. It is a local branch when the repository uses
-	// no remote.
-	ref string
-	// unknown is true when the repository uses a remote and nothing names its
-	// default branch, so any branch can be the base branch.
-	unknown bool
-}
-
-func findBase(ctx context.Context, r git.Repo, repo config.Project) (baseBranch, error) {
-	remote, err := Remote(ctx, repo)
+// recordedBase returns the base branch according to what Git has locally. The
+// base branch is unknown when the repository uses a remote and nothing names
+// its default branch: any branch can then be the base branch. A repository that
+// uses no remote and has a detached HEAD is known to have no base branch.
+func (s source) recordedBase(ctx context.Context) (base baseBranch, known bool, err error) {
+	name, err := s.remoteName(ctx)
 	if errors.Is(err, errAmbiguousRemote) {
-		return baseBranch{unknown: true}, nil
+		return baseBranch{}, false, nil
 	}
 	if err != nil {
-		return baseBranch{}, err
+		return baseBranch{}, false, err
 	}
 
-	useRemote := remote != ""
-	if useRemote {
-		unused, err := neverContacted(ctx, r, remote)
-		if err != nil {
-			return baseBranch{}, err
-		}
-
-		useRemote = !unused
+	remote, err := s.recordedRemote(ctx, name)
+	if err != nil {
+		return baseBranch{}, false, err
 	}
 
-	branch := repo.Base
+	base, err = s.baseBranch(ctx, remote)
 
-	switch {
-	case branch != "":
-	case useRemote:
-		branch, _ = r.RemoteDefaultBranch(ctx, remote)
-	default:
-		branch, _ = r.CurrentBranch(ctx)
-	}
-
-	if branch == "" {
-		return baseBranch{unknown: useRemote}, nil
-	}
-
-	if !useRemote {
-		return baseBranch{branch: branch, ref: git.LocalRef(branch)}, nil
-	}
-
-	return baseBranch{branch: branch, ref: git.RemoteRef(remote, branch)}, nil
+	return base, base.name != "" || !remote.inUse(), err
 }
 
 // branchIsMerged reports whether deleting the local branch loses no change:
 // its tip is reachable from the base or from its upstream, or merging it into
-// the base would add nothing. base is a full ref name, or empty.
-func branchIsMerged(ctx context.Context, r git.Repo, base, branch string) (bool, error) {
+// the base would add nothing.
+func (s source) branchIsMerged(ctx context.Context, base baseBranch, branch string) (bool, error) {
 	tip := git.LocalRef(branch)
 
-	var targets []string
-
-	if exists, _ := r.RefExists(ctx, base); base != "" && exists {
-		targets = append(targets, base)
+	upstream, hasUpstream, err := s.git.Upstream(ctx, branch)
+	if err != nil {
+		return false, err
 	}
 
-	if upstream, ok := r.Upstream(ctx, branch); ok {
-		targets = append(targets, upstream)
-	}
-
-	for _, target := range targets {
-		reachable, err := r.IsAncestor(ctx, tip, target)
-		if err != nil || reachable {
-			return reachable, err
+	if hasUpstream {
+		pushed, err := s.git.IsAncestor(ctx, tip, upstream)
+		if err != nil || pushed {
+			return pushed, err
 		}
 	}
 
-	if len(targets) == 0 || targets[0] != base {
+	if base.name == "" {
 		return false, nil
 	}
 
-	return r.MergeAddsNothing(ctx, base, tip)
+	baseExists, err := s.git.RefExists(ctx, base.ref())
+	if err != nil || !baseExists {
+		return false, err
+	}
+
+	merged, err := s.git.IsAncestor(ctx, tip, base.ref())
+	if err != nil || merged {
+		return merged, err
+	}
+
+	return s.git.MergeAddsNothing(ctx, base.ref(), tip)
 }
 
 func (p *RemovePlan) removeDir(item removal) error {

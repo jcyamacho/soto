@@ -38,6 +38,12 @@ func TestProjectAddAndList(t *testing.T) {
 	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "site repository "+web+" missing")
 	wantContains(t, res.stderr, "broken/project.toml: path: path \"relative\" must be absolute or start with ~")
 
+	// A group with an invalid member is invalid too.
+	writeFile(t, filepath.Join(w.config, "projects", "all", "project.toml"), `members = ["api", "broken"]`, 0o644)
+	res = w.ok(w.home, "project", "list")
+	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "PROJECT FORM SOURCE STATE all - - invalid api repository")
+	wantContains(t, res.stderr, "all/project.toml: member \"broken\": ")
+
 	// A command that needs the invalid project names the file and the rule.
 	res = w.fails(1, w.home, "list", "-p", "broken")
 	wantContains(t, res.stderr, "broken/project.toml")
