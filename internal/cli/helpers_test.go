@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,13 +109,12 @@ func (w *world) runContext(ctx context.Context, dir string, args ...string) resu
 
 	var stdout, stderr bytes.Buffer
 
-	// A SOTO_* variable of the test process must not reach soto.
-	var environ []string
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "SOTO_") {
-			environ = append(environ, entry)
-		}
-	}
+	// The settings of the user must not reach soto.
+	environ := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+
+		return strings.HasPrefix(name, "SOTO_") || slices.Contains([]string{"XDG_CONFIG_HOME", "VISUAL", "EDITOR"}, name)
+	})
 
 	for key, value := range w.env {
 		environ = append(environ, key+"="+value)
@@ -125,7 +125,6 @@ func (w *world) runContext(ctx context.Context, dir string, args ...string) resu
 		Stdin:   strings.NewReader(""),
 		Stdout:  &stdout,
 		Stderr:  &stderr,
-		Getenv:  func(key string) string { return w.env[key] },
 		Environ: environ,
 		Dir:     dir,
 		Home:    w.home,
@@ -254,11 +253,12 @@ func (w *world) clone(remote, path string, options ...string) string {
 	return dir
 }
 
-// group registers the repositories and a group project that contains them.
-func (w *world) group(id string, repos ...string) {
+// group registers the repositories and the group project checkout, which
+// contains them.
+func (w *world) group(repos ...string) {
 	w.t.Helper()
 
-	args := []string{"project", "add", "--id", id}
+	args := []string{"project", "add", "--id", "checkout"}
 	for _, repo := range repos {
 		w.ok(repo, "project", "add")
 		args = append(args, "--member", filepath.Base(repo))

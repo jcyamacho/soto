@@ -139,7 +139,7 @@ func TestRemoveChecksEveryWorkspaceBeforeItRemoves(t *testing.T) {
 func TestRemoveGroupWorkspace(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	writeFile(t, filepath.Join(w.config, "projects", "checkout", "files", "AGENTS.md"), "notes\n", 0o644)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	dir := w.workspace("checkout", "x")
@@ -163,7 +163,7 @@ func TestRemoveGroupWorkspace(t *testing.T) {
 func TestRemoveForceDiscardsOtherFilesButNotLinkedFiles(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
-	w.group("checkout", api)
+	w.group(api)
 	linked := filepath.Join(w.config, "projects", "checkout", "files", "docs", "guide.md")
 	writeFile(t, linked, "guide\n", 0o644)
 	w.ok(w.home, "create", "-p", "checkout", "x")
@@ -178,7 +178,7 @@ func TestRemoveForceDiscardsOtherFilesButNotLinkedFiles(t *testing.T) {
 func TestRemoveKeepsBranchesOfMemberOnAnotherBranch(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	moved := w.workspace("checkout", "x", "api")
 	git(t, moved, "switch", "--quiet", "--create", "moved")
@@ -198,7 +198,7 @@ func TestRemoveKeepsBranchesOfMemberOnAnotherBranch(t *testing.T) {
 func TestRemoveContinuesAfterFailureAndSecondRunCompletes(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	locked := w.workspace("checkout", "x", "api")
 	git(t, api, "worktree", "lock", locked)
@@ -317,7 +317,7 @@ func TestRemoveRefusesSubmodulesWithoutForce(t *testing.T) {
 func TestRemoveRequiresForceForDeletedWorktreeDirectory(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 
 	if err := os.RemoveAll(w.workspace("checkout", "x", "web")); err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"sync"
 
@@ -14,7 +13,6 @@ import (
 
 // CreateOptions are the options of `soto create`.
 type CreateOptions struct {
-	Branch string
 	// Base is the ref that a new branch starts from. When it is empty, the
 	// base comes from the project or from the remote.
 	Base    string
@@ -22,57 +20,61 @@ type CreateOptions struct {
 	NoSetup bool
 }
 
+// CreateAction is what create does to get the worktree of one repository.
+type CreateAction int
+
+const (
+	// KeepWorktree does nothing, because the worktree exists.
+	KeepWorktree CreateAction = iota + 1
+	// ReuseBranch adds a worktree for the local branch.
+	ReuseBranch
+	// TrackBranch creates a local branch that tracks the branch on the remote.
+	TrackBranch
+	// CreateBranch creates the branch from the base.
+	CreateBranch
+)
+
 // CreatePlan is the result of a check step that found no problem.
 type CreatePlan struct {
 	// Dir is the workspace directory.
 	Dir     string
 	project config.Project
-	opts    CreateOptions
+	branch  string
+	noSetup bool
 	members []memberPlan
 }
 
 type memberPlan struct {
 	source source
 	// dir is where the worktree belongs.
-	dir string
-	// status is the case of create that applies to the repository.
-	status Status
+	dir    string
+	action CreateAction
 	// remote is the name of the remote, or empty when there is none.
 	remote string
 	// from is where the branch comes from, as the report shows it.
 	from string
 	// start is the commit that the base of a new branch resolved to.
 	start string
-	// warning says that the result can be out of date. It is nil when there is
-	// nothing to warn about.
-	warning error
+	// outdated is the reason why the result can be out of date, or nil.
+	outdated error
 }
 
 // PlanCreate runs the check step of create for every repository of the
-// project. It creates no worktree and no branch. The error joins every
-// failed check.
-func PlanCreate(ctx context.Context, p config.Project, opts CreateOptions) (*CreatePlan, error) {
-	valid, err := git.ValidBranchName(ctx, opts.Branch)
+// project. It creates no worktree and no branch. The error joins a CheckError
+// for each repository with a failed check.
+func (m Manager) PlanCreate(ctx context.Context, p config.Project, branch string, opts CreateOptions) (*CreatePlan, error) {
+	valid, err := m.repo("").ValidBranchName(ctx, branch)
 	if err != nil {
 		return nil, err
 	}
 
 	if !valid {
-		return nil, fmt.Errorf("%q is not a valid branch name", opts.Branch)
+		return nil, fmt.Errorf("%q is not a valid branch name", branch)
 	}
 
-	plan := &CreatePlan{
-		Dir:     workspaceDir(p, opts.Branch),
-		project: p,
-		opts:    opts,
-		members: make([]memberPlan, len(p.Repos)),
-	}
-
-	// The first error is the one of the workspace directory.
-	errs := make([]error, 1+len(p.Repos))
-	if info, err := os.Lstat(plan.Dir); p.Group && err == nil && !info.IsDir() {
-		errs[0] = fmt.Errorf("%s exists and is not a directory", plan.Dir)
-	}
+	dir := workspaceDir(p, branch)
+	members := make([]memberPlan, len(p.Repos))
+	memberErrs := make([]error, len(p.Repos))
 
 	// The check of each member contacts its remote, so the members run at the
 	// same time.
@@ -80,115 +82,161 @@ func PlanCreate(ctx context.Context, p config.Project, opts CreateOptions) (*Cre
 
 	for i, repo := range p.Repos {
 		wg.Go(func() {
-			plan.members[i], errs[1+i] = checkMember(ctx, repo, memberDir(p, plan.Dir, repo), opts)
+			member, err := m.checkMember(ctx, repo, memberDir(p, dir, repo), branch, opts)
+			if err != nil {
+				memberErrs[i] = &CheckError{Subject: repo.ID, Err: err}
+
+				return
+			}
+
+			members[i] = member
 		})
 	}
 
 	wg.Wait()
 
-	if err := errors.Join(errs...); err != nil {
+	var dirErr error
+	if p.Group {
+		dirErr = checkGroupDir(dir)
+	}
+
+	if err := errors.Join(dirErr, errors.Join(memberErrs...)); err != nil {
 		return nil, err
 	}
 
-	return plan, nil
+	return &CreatePlan{Dir: dir, project: p, branch: branch, noSetup: opts.NoSetup, members: members}, nil
 }
 
-// checkMember runs the checks of one repository. The error joins every failed
-// check, and each one names the repository.
-func checkMember(ctx context.Context, repo config.Repository, dir string, opts CreateOptions) (memberPlan, error) {
-	s := newSource(repo)
-	plan := memberPlan{source: s, dir: dir}
+// checkGroupDir checks the directory that contains the worktrees of a group
+// workspace.
+func checkGroupDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return fmt.Errorf("%s exists and is not a directory", dir)
+	}
+
+	return nil
+}
+
+// checkMember runs the checks of one repository and returns what create must do
+// there. The error joins every failed check.
+func (m Manager) checkMember(ctx context.Context, repo config.Repository, dir, branch string, opts CreateOptions) (memberPlan, error) {
+	s := m.source(repo)
 
 	worktrees, err := s.worktrees(ctx)
 	if err != nil {
-		return plan, joinChecks(repo.ID, err)
+		return memberPlan{}, err
 	}
 
 	var errs []error
 
-	remote, err := s.inspectRemote(ctx, opts)
+	remote, err := s.inspectRemote(ctx, branch, opts)
+	if err != nil {
+		errs = append(errs, err)
+		// The local records still let the other checks run, so that one run
+		// reports every failed check.
+		remote = s.recordedOrNone(ctx, branch)
+	}
+
+	exists, err := inspectDestination(worktrees, dir, branch).check(repo, branch)
 	if err != nil {
 		errs = append(errs, err)
 	}
 
-	plan.remote = remote.name
-
-	exists, err := checkDestination(worktrees, repo, dir, opts.Branch)
+	local, err := s.repo.RefExists(ctx, git.LocalRef(branch))
 	if err != nil {
 		errs = append(errs, err)
 	}
 
-	local, err := s.git.RefExists(ctx, git.LocalRef(opts.Branch))
-	if err != nil {
-		errs = append(errs, err)
-	}
+	plan := memberPlan{source: s, dir: dir, remote: remote.name, action: chooseAction(exists, local, remote.hasBranch)}
 
-	switch {
-	case exists:
-		plan.status = StatusExists
-	case local:
-		plan.status = StatusReused
-	case remote.hasBranch:
-		plan.status = StatusTracked
-		plan.from = remote.name + "/" + opts.Branch
-	default:
-		plan.status = StatusCreated
-
+	switch plan.action {
+	case TrackBranch:
+		plan.from = remote.name + "/" + branch
+	case CreateBranch:
 		plan.from, plan.start, err = s.resolveBase(ctx, opts.Base, remote)
 		if err != nil {
 			errs = append(errs, err)
 		}
 	}
 
-	if len(errs) > 0 {
+	if err := errors.Join(errs...); err != nil {
 		// The failed contact can be the reason for the other failed checks.
-		return plan, joinChecks(repo.ID, append([]error{remote.unreachable}, errs...)...)
+		return memberPlan{}, errors.Join(remote.unreachable, err)
 	}
 
 	if remote.unreachable != nil && plan.from != "" {
-		plan.warning = outdatedWarning(remote.unreachable)
+		plan.outdated = remote.unreachable
 	}
 
 	return plan, nil
 }
 
-// checkDestination reports whether the worktree of the branch already exists
-// at dir. It fails when the branch is checked out elsewhere or when something
-// else uses dir.
-func checkDestination(worktrees []git.Worktree, repo config.Repository, dir, branch string) (bool, error) {
-	for _, worktree := range worktrees {
-		if worktree.Branch != branch {
-			continue
+// chooseAction returns the first case of create that applies: the worktree
+// exists, a local branch exists, the remote has the branch, or none of them.
+func chooseAction(worktree, local, onRemote bool) CreateAction {
+	switch {
+	case worktree:
+		return KeepWorktree
+	case local:
+		return ReuseBranch
+	case onRemote:
+		return TrackBranch
+	}
+
+	return CreateBranch
+}
+
+// destination is what Git and the disk have for a worktree that create must
+// add.
+type destination struct {
+	dir string
+	// onBranch is the worktree that has the branch, or nil.
+	onBranch *git.Worktree
+	// atDir is the worktree that Git lists at dir, or nil.
+	atDir *git.Worktree
+	// exists reports whether dir is a directory.
+	exists bool
+	// free reports whether Git can add a worktree at dir.
+	free bool
+}
+
+func inspectDestination(worktrees []git.Worktree, dir, branch string) destination {
+	d := destination{dir: dir, exists: isDir(dir), free: git.IsFree(dir)}
+
+	for i, worktree := range worktrees {
+		if d.onBranch == nil && worktree.Branch == branch {
+			d.onBranch = &worktrees[i]
 		}
 
-		switch {
-		case !samePath(worktree.Path, dir):
-			return false, fmt.Errorf("branch %q is checked out in %s", branch, worktree.Path)
-		case !isDir(dir):
-			return false, deletedDirError(dir, repo)
+		if d.atDir == nil && samePath(worktree.Path, dir) {
+			d.atDir = &worktrees[i]
 		}
+	}
 
+	return d
+}
+
+// check reports whether the worktree of the branch already exists at the
+// destination. It fails when the branch is checked out elsewhere or when
+// something else uses the directory.
+func (d destination) check(repo config.Repository, branch string) (bool, error) {
+	switch {
+	case d.onBranch != nil && d.onBranch != d.atDir:
+		return false, fmt.Errorf("branch %q is checked out in %s", branch, d.onBranch.Path)
+	case d.onBranch != nil && !d.exists:
+		return false, deletedDirError(d.dir, repo)
+	case d.onBranch != nil:
 		return true, nil
+	case d.atDir != nil && d.atDir.Branch == "":
+		return false, fmt.Errorf("%s is used by a worktree with a detached HEAD", d.dir)
+	case d.atDir != nil:
+		return false, fmt.Errorf("%s is used by branch %q", d.dir, d.atDir.Branch)
+	case !d.free:
+		return false, fmt.Errorf("%s exists and is not a worktree of %s", d.dir, repo.Path)
 	}
 
-	for _, worktree := range worktrees {
-		if !samePath(worktree.Path, dir) {
-			continue
-		}
-
-		if worktree.Branch == "" {
-			return false, fmt.Errorf("%s is used by a worktree with a detached HEAD", dir)
-		}
-
-		return false, fmt.Errorf("%s is used by branch %q", dir, worktree.Branch)
-	}
-
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(entries) == 0) {
-		return false, nil
-	}
-
-	return false, fmt.Errorf("%s exists and is not a worktree of %s", dir, repo.Path)
+	return false, nil
 }
 
 // resolveBase returns the name of the base that a new branch starts from, as
@@ -213,12 +261,12 @@ func (s source) resolveBase(ctx context.Context, baseOption string, remote remot
 		name, ref = base.String(), base.ref()
 	}
 
-	commit, ok, err := s.git.ResolveCommit(ctx, ref)
+	commit, err = s.repo.ResolveCommit(ctx, ref)
 	if err != nil {
 		return "", "", err
 	}
 
-	if !ok {
+	if commit == "" {
 		return "", "", s.baseErrorf("the base %q does not resolve to a commit", name)
 	}
 

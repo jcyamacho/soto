@@ -9,7 +9,7 @@ import (
 func TestListShowsStateOfWorkspaces(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(api, "create", "clean")
 	w.ok(api, "create", "feature/dirty")
 	w.ok(w.home, "create", "-p", "checkout", "partial")
@@ -22,7 +22,7 @@ func TestListShowsStateOfWorkspaces(t *testing.T) {
 	res := w.ok(w.home, "list")
 
 	var rows [][]string
-	for _, line := range strings.Split(strings.TrimSpace(res.stdout), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(res.stdout), "\n") {
 		rows = append(rows, strings.Fields(line))
 	}
 
@@ -45,7 +45,7 @@ func TestListShowsStateOfWorkspaces(t *testing.T) {
 func TestListShowsWorkspaceWithDeletedWorktreeDirectoryAsIncomplete(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 
 	// Git still lists the worktree after its directory is deleted.

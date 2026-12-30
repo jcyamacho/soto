@@ -2,12 +2,12 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jcyamacho/soto/internal/config"
-	"github.com/jcyamacho/soto/internal/workspace"
 )
 
 //go:embed setup.sh
@@ -34,9 +33,18 @@ func (a *app) projectCommand() *cobra.Command {
 	return cmd
 }
 
+type projectAddOptions struct {
+	id string
+	// path is a directory of the repository, or empty for the current
+	// directory.
+	path string
+	// members are the ids of a group project, and empty for a repository
+	// project.
+	members []string
+}
+
 func (a *app) projectAddCommand() *cobra.Command {
-	var id string
-	var members []string
+	var opts projectAddOptions
 
 	cmd := &cobra.Command{
 		Use: "add [--id <id>] [<path>]\n" +
@@ -48,67 +56,76 @@ func (a *app) projectAddCommand() *cobra.Command {
 		Args:                  checkArgs(cobra.MaximumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(a.env.Getenv, a.env.Home)
-			if err != nil {
-				return err
-			}
-
-			if len(members) > 0 {
-				switch {
-				case len(args) > 0:
-					return usageErrorf("a group project has members and no path")
-				case id == "":
-					return usageErrorf("a group project needs --id")
-				}
-
-				p, err := cfg.AddGroup(id, members)
-				if err != nil {
-					return err
-				}
-
-				logf(a.env.Stderr, "registered project %q with members %s", p.ID, strings.Join(members, ", "))
-
-				return nil
-			}
-
-			dir := a.env.Dir
 			if len(args) > 0 {
-				dir = absolute(a.env.Dir, args[0])
+				opts.path = args[0]
 			}
 
-			source, err := workspace.SourceRepository(cmd.Context(), cfg, dir)
-			if err != nil {
-				return err
-			}
-
-			if id == "" {
-				id = filepath.Base(source)
-			}
-
-			p, err := cfg.AddRepository(id, source)
-			if err != nil {
-				return err
-			}
-
-			logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(source))
-
-			return nil
+			return a.addProject(cmd.Context(), opts)
 		},
 	}
 
-	cmd.Flags().StringVar(&id, "id", "", "id of the new project")
-	cmd.Flags().StringArrayVar(&members, "member", nil, "id of a repository project that the group contains")
+	cmd.Flags().StringVar(&opts.id, "id", "", "id of the new project")
+	cmd.Flags().StringArrayVar(&opts.members, "member", nil, "id of a repository project that the group contains")
 	_ = cmd.RegisterFlagCompletionFunc("member", a.completeProjects)
 
 	return cmd
 }
 
-func absolute(base, path string) string {
-	if filepath.IsAbs(path) {
-		return path
+func (a *app) addProject(ctx context.Context, opts projectAddOptions) error {
+	switch {
+	case len(opts.members) == 0:
+		return a.addRepository(ctx, opts)
+	case opts.path != "":
+		return usageErrorf("a group project has members and no path")
+	case opts.id == "":
+		return usageErrorf("a group project needs --id")
 	}
 
-	return filepath.Join(base, path)
+	return a.addGroup(opts)
+}
+
+func (a *app) addRepository(ctx context.Context, opts projectAddOptions) error {
+	store, err := a.store()
+	if err != nil {
+		return err
+	}
+
+	dir := opts.path
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(a.env.Dir, dir)
+	}
+
+	p, err := a.workspaces.AddRepository(ctx, store, opts.id, dir)
+	if err != nil {
+		return err
+	}
+
+	a.reportRegistered(p)
+
+	return nil
+}
+
+// reportRegistered reports a new repository project.
+func (a *app) reportRegistered(p config.Project) {
+	repo, _ := p.Repository()
+
+	logf(a.env.Stderr, "registered project %q at %s", p.ID, config.Tilde(repo.Path, a.env.Home))
+}
+
+func (a *app) addGroup(opts projectAddOptions) error {
+	store, err := a.store()
+	if err != nil {
+		return err
+	}
+
+	p, err := store.AddGroup(opts.id, opts.members)
+	if err != nil {
+		return err
+	}
+
+	logf(a.env.Stderr, "registered project %q with members %s", p.ID, strings.Join(opts.members, ", "))
+
+	return nil
 }
 
 func (a *app) projectListCommand() *cobra.Command {
@@ -116,57 +133,66 @@ func (a *app) projectListCommand() *cobra.Command {
 		Use:   "list",
 		Short: "List the registered projects",
 		Args:  checkArgs(cobra.NoArgs),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, projects, err := a.load()
-			if err != nil {
-				return err
-			}
-
-			rows := [][]string{{"PROJECT", "FORM", "SOURCE", "STATE"}}
-
-			for _, p := range projects.Valid {
-				rows = append(rows, projectRow(p))
-			}
-
-			for _, p := range projects.Invalid {
-				rows = append(rows, []string{p.ID, "-", "-", "invalid"})
-			}
-
-			slices.SortFunc(rows[1:], func(a, b []string) int { return cmp.Compare(a[0], b[0]) })
-
-			if err := writeTable(a.env.Stdout, rows); err != nil {
-				return err
-			}
-
-			for _, p := range projects.Invalid {
-				logf(a.env.Stderr, "soto: %v", p.Err)
-			}
-
-			return nil
-		},
+		RunE:  func(*cobra.Command, []string) error { return a.listProjects() },
 	}
+}
+
+func (a *app) listProjects() error {
+	projects, err := a.projects()
+	if err != nil {
+		return err
+	}
+
+	rows := [][]string{{"PROJECT", "FORM", "SOURCE", "STATE"}}
+
+	for _, p := range projects.Valid {
+		rows = append(rows, projectRow(p))
+	}
+
+	for _, p := range projects.Invalid {
+		rows = append(rows, []string{p.ID, "-", "-", "invalid"})
+	}
+
+	slices.SortFunc(rows[1:], func(a, b []string) int { return cmp.Compare(a[0], b[0]) })
+
+	if err := writeTable(a.env.Stdout, rows); err != nil {
+		return err
+	}
+
+	for _, invalid := range projects.Invalid {
+		logf(a.env.Stderr, "soto: %v", invalid)
+	}
+
+	return nil
 }
 
 // projectRow returns the row of a valid project in the project list.
 func projectRow(p config.Project) []string {
-	if p.Group {
+	repo, ok := p.Repository()
+	if !ok {
 		ids := make([]string, 0, len(p.Repos))
-		for _, repo := range p.Repos {
-			ids = append(ids, repo.ID)
+		for _, member := range p.Repos {
+			ids = append(ids, member.ID)
 		}
 
 		return []string{p.ID, "group", strings.Join(ids, ","), "ok"}
 	}
 
-	path, state := p.Repos[0].Path, "ok"
-	if _, err := os.Stat(path); err != nil {
+	state := "ok"
+	if _, err := os.Stat(repo.Path); err != nil {
 		state = "missing"
 	}
 
-	return []string{p.ID, "repository", path, state}
+	return []string{p.ID, "repository", repo.Path, state}
+}
+
+type projectSetupOptions struct {
+	project string
 }
 
 func (a *app) projectSetupCommand() *cobra.Command {
+	var opts projectSetupOptions
+
 	cmd := &cobra.Command{
 		Use:   "setup [-p <project>]",
 		Short: "Edit the setup script of a repository project",
@@ -176,55 +202,49 @@ func (a *app) projectSetupCommand() *cobra.Command {
 		Args:                  checkArgs(cobra.NoArgs),
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, projects, err := a.load()
-			if err != nil {
-				return err
-			}
-
-			p, err := a.selectProject(cmd, projects)
-			if err != nil {
-				return err
-			}
-
-			if p.Group {
-				return fmt.Errorf("project %q is a group project, and only a repository project has a setup script", p.ID)
-			}
-
-			script := p.Repos[0].SetupScript()
-
-			if _, err := os.Stat(script); errors.Is(err, fs.ErrNotExist) {
-				if err := os.WriteFile(script, setupTemplate, 0o755); err != nil {
-					return err
-				}
-			}
-
-			return a.edit(cmd, script)
+			return a.editSetup(cmd.Context(), opts)
 		},
 	}
 
-	a.addProjectFlag(cmd)
+	a.projectFlag(cmd, &opts.project)
 
 	return cmd
 }
 
-func (a *app) edit(cmd *cobra.Command, file string) error {
-	editor := a.env.Getenv("VISUAL")
-	if editor == "" {
-		editor = a.env.Getenv("EDITOR")
+func (a *app) editSetup(ctx context.Context, opts projectSetupOptions) error {
+	p, err := a.project(ctx, opts.project)
+	if err != nil {
+		return err
 	}
 
+	repo, ok := p.Repository()
+	if !ok {
+		return fmt.Errorf("project %q is a group project, and only a repository project has a setup script", p.ID)
+	}
+
+	script := repo.SetupScript()
+
+	if _, err := os.Stat(script); errors.Is(err, fs.ErrNotExist) {
+		if err := os.WriteFile(script, setupTemplate, 0o755); err != nil {
+			return err
+		}
+	}
+
+	return a.edit(ctx, script)
+}
+
+func (a *app) edit(ctx context.Context, file string) error {
+	editor := cmp.Or(a.env.getenv("VISUAL"), a.env.getenv("EDITOR"))
 	if editor == "" {
 		return fmt.Errorf("set $VISUAL or $EDITOR to edit %s", file)
 	}
 
+	runner := a.runner(a.env.Stdout)
+	runner.Stdin = a.env.Stdin
+
 	// The shell splits the editor setting, which can contain options such as
 	// "code --wait".
-	run := exec.CommandContext(cmd.Context(), "sh", "-c", editor+` "$1"`, "sh", file)
-	run.Stdin = a.env.Stdin
-	run.Stdout = a.env.Stdout
-	run.Stderr = a.env.Stderr
-
-	if err := run.Run(); err != nil {
+	if err := runner.Run(ctx, a.env.Dir, nil, "sh", "-c", editor+` "$1"`, "sh", file); err != nil {
 		return fmt.Errorf("editor %q: %w", editor, err)
 	}
 

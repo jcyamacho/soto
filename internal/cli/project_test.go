@@ -52,7 +52,7 @@ func TestProjectAddAndList(t *testing.T) {
 func TestProjectSetupCreatesScriptFromTemplate(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
-	w.group("checkout", api)
+	w.group(api)
 	w.env["EDITOR"] = "true"
 
 	w.ok(api, "project", "setup")
@@ -73,4 +73,19 @@ func TestProjectSetupCreatesScriptFromTemplate(t *testing.T) {
 
 	res := w.fails(1, w.home, "project", "setup", "-p", "checkout")
 	wantContains(t, res.stderr, "group project")
+}
+
+func TestProjectSetupLetsInterruptedEditorCleanUp(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "project", "add")
+
+	editor := filepath.Join(w.home, "editor")
+	writeFile(t, editor, "#!/bin/sh\n"+waitForTerm+"\n", 0o755)
+	w.env["EDITOR"] = editor
+
+	res := w.interrupt(filepath.Join(api, "ready"), api, "project", "setup")
+
+	wantEqual(t, res.code, 1)
+	wantEqual(t, exists(filepath.Join(api, "stopped")), true)
 }

@@ -1,17 +1,24 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/jcyamacho/soto/internal/workspace"
 )
 
+type execOptions struct {
+	project string
+	// branch is empty when the command runs in the workspace of the current
+	// directory.
+	branch  string
+	command []string
+}
+
 func (a *app) execCommand() *cobra.Command {
+	var opts execOptions
+
 	cmd := &cobra.Command{
 		Use:   "exec [-p <project>] [<branch>] -- <command> [<arg>...]",
 		Short: "Run a command in every worktree of a workspace",
@@ -21,41 +28,20 @@ func (a *app) execCommand() *cobra.Command {
 			"and its errors and the report of soto go to standard error.",
 		Args:                  checkArgs(execArgs),
 		DisableFlagsInUseLine: true,
-		ValidArgsFunction:     a.completeBranches(branchesWithWorkspace),
+		ValidArgsFunction:     firstArg(a.completeBranches(&opts.project, a.branchesWithWorkspace)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
 			dash := cmd.ArgsLenAtDash()
-			command := args[dash:]
-
-			branch := ""
 			if dash == 1 {
-				branch = args[0]
+				opts.branch = args[0]
 			}
 
-			_, projects, err := a.load()
-			if err != nil {
-				return err
-			}
+			opts.command = args[dash:]
 
-			p, err := a.selectProject(cmd, projects)
-			if err != nil {
-				return err
-			}
-
-			ws, err := workspace.Target(ctx, p, branch, a.env.Dir)
-			if err != nil {
-				return suggestCreate(err)
-			}
-
-			runner := workspace.Runner{Environ: commandEnviron(a.env.Environ), Stdout: a.env.Stdout, Stderr: a.env.Stderr}
-			rep := newReport(a.env.Stderr, p)
-			ws.Exec(ctx, runner, command, rep.add)
-
-			return rep.err()
+			return a.exec(cmd.Context(), opts)
 		},
 	}
 
-	a.addProjectFlag(cmd)
+	a.projectFlag(cmd, &opts.project)
 
 	return cmd
 }
@@ -76,10 +62,22 @@ func execArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// commandEnviron removes SOTO_CD_FILE, which belongs to the shell function. A
-// command that wrote to that file would change the directory of the shell.
-func commandEnviron(environ []string) []string {
-	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
-		return strings.HasPrefix(entry, "SOTO_CD_FILE=")
-	})
+func (a *app) exec(ctx context.Context, opts execOptions) error {
+	p, err := a.project(ctx, opts.project)
+	if err != nil {
+		return err
+	}
+
+	ws, err := a.workspaces.Target(ctx, p, opts.branch, a.env.Dir)
+	if err != nil {
+		return suggestCreate(err)
+	}
+
+	runner := a.runner(a.env.Stdout)
+
+	if err := ws.Exec(ctx, runner, opts.command, newReport(a.env.Stderr, p).executed); err != nil {
+		return reportedError{err}
+	}
+
+	return nil
 }

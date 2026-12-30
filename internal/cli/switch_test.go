@@ -27,7 +27,7 @@ func TestSwitchWithBranch(t *testing.T) {
 func TestSwitchPicker(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(api, "create", "x")
 	w.ok(w.home, "create", "-p", "checkout", "y")
 

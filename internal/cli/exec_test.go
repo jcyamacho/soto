@@ -10,7 +10,7 @@ import (
 func TestExecRunsCommandInEveryMemberAndContinuesAfterFailure(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 
 	cdFile := filepath.Join(w.home, "cd")
@@ -33,7 +33,7 @@ func TestExecRunsCommandInEveryMemberAndContinuesAfterFailure(t *testing.T) {
 func TestExecWithoutBranchUsesWorkspaceOfCurrentDirectory(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	dir := w.workspace("checkout", "x")
 
@@ -53,7 +53,7 @@ func TestExecWithoutBranchUsesWorkspaceOfCurrentDirectory(t *testing.T) {
 func TestExecChecksWorkspaceBeforeItRuns(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	dir := w.workspace("checkout", "x")
 	git(t, web, "worktree", "remove", filepath.Join(dir, "web"))
@@ -70,7 +70,7 @@ func TestExecChecksWorkspaceBeforeItRuns(t *testing.T) {
 func TestExecRefusesWorktreeWhoseDirectoryIsMissing(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	dir := w.workspace("checkout", "x")
 

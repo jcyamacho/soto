@@ -3,6 +3,11 @@ version: "2"
 linters:
   enable:
     - depguard
+    - errorlint
+    - gocritic
+    - modernize
+    - revive
+    - unparam
     - usetesting
 
   settings:

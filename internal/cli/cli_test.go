@@ -1,6 +1,9 @@
 package cli_test
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestInvalidCommandLineExitsWithCode2(t *testing.T) {
 	w := newWorld(t)
@@ -20,4 +23,22 @@ func TestInvalidCommandLineExitsWithCode2(t *testing.T) {
 			t.Errorf("soto %v: exit code %d, want 2\n%s", args, res.code, res.stderr)
 		}
 	}
+}
+
+func TestProgramsGetTheEnvironmentOfTheRun(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "project", "add")
+
+	seen := filepath.Join(w.home, "seen")
+	w.env["HOME"] = w.home
+	w.env["SOTO_CD_FILE"] = filepath.Join(w.home, "cd")
+	w.env["EDITOR"] = `echo "$HOME|${SOTO_CD_FILE-unset}" > "$HOME/seen"; true`
+	w.ok(api, "project", "setup")
+	wantEqual(t, readFile(t, seen), w.home+"|unset\n")
+
+	hook := "#!/bin/sh\necho \"$HOME|${SOTO_CD_FILE-unset}|$PWD\" > \"$HOME/seen\"\n"
+	writeFile(t, filepath.Join(api, ".git", "hooks", "post-checkout"), hook, 0o755)
+	w.ok(api, "create", "x")
+	wantContains(t, readFile(t, seen), w.home+"|unset|")
 }

@@ -51,7 +51,7 @@ func TestCreateCasesOfRepositoryProject(t *testing.T) {
 func TestCreateGroupWithMembersInDifferentCases(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.push(filepath.Join(w.home, "remotes", "web.git"), "promo-codes", "promo.txt")
 
 	agents := filepath.Join(w.config, "projects", "checkout", "files", "AGENTS.md")
@@ -81,7 +81,7 @@ func TestCreateGroupWithMembersInDifferentCases(t *testing.T) {
 func TestCreateSelectsGroupFromInsideMemberWorktree(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "first")
 
 	res := w.ok(w.workspace("checkout", "first", "api"), "create", "second")
@@ -93,7 +93,7 @@ func TestCreateSelectsGroupFromInsideMemberWorktree(t *testing.T) {
 func TestCreateDoesNotReplaceExistingFileWithLink(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
-	w.group("checkout", api)
+	w.group(api)
 	writeFile(t, filepath.Join(w.config, "projects", "checkout", "files", "api"), "collides with the member\n", 0o644)
 
 	res := w.ok(w.home, "create", "-p", "checkout", "x")
@@ -121,7 +121,7 @@ func TestCreateInCloneThatFetchesOneBranch(t *testing.T) {
 func TestCreateFailedCheckCreatesNothing(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	git(t, web, "switch", "--quiet", "--create", "busy")
 
 	res := w.fails(1, w.home, "create", "-p", "checkout", "busy")
@@ -135,7 +135,7 @@ func TestCreateFailedCheckCreatesNothing(t *testing.T) {
 func TestCreateReportsEveryFailedCheck(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 	git(t, api, "switch", "--quiet", "--create", "busy")
 	git(t, web, "switch", "--quiet", "--create", "busy")
 
@@ -149,7 +149,7 @@ func TestCreateReportsEveryFailedCheck(t *testing.T) {
 func TestCreateContinuesAfterFailureAndSecondRunCompletes(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 
 	// The lock passes the check step and makes Git fail when it creates the
 	// branch.
@@ -473,7 +473,7 @@ func TestCreateReportsUnreachableRemoteWithOtherFailedChecks(t *testing.T) {
 func TestCreateInGroupWithOneUnreachableRemote(t *testing.T) {
 	w := newWorld(t)
 	api, web, tools := w.repo("api"), w.repo("web"), w.localRepo("tools")
-	w.group("checkout", api, web, tools)
+	w.group(api, web, tools)
 
 	if err := os.RemoveAll(filepath.Join(w.home, "remotes", "web.git")); err != nil {
 		t.Fatal(err)
@@ -549,7 +549,7 @@ func TestCreateRejectsInvalidBranchName(t *testing.T) {
 func TestCreateRunsSetupScript(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")
-	w.group("checkout", api, web)
+	w.group(api, web)
 
 	script := "#!/bin/sh\n" +
 		"echo \"$SOTO_PROJECT|$SOTO_BRANCH|$SOTO_SOURCE|$SOTO_WORKTREE|$SOTO_WORKSPACE|$PWD|${SOTO_CD_FILE-unset}\" > setup.out\n" +

@@ -23,10 +23,10 @@ use `git` directly. The linter enforces these rules with depguard.
 
 ### `internal/git`
 
-`git.Repo` runs git in one directory. Each method performs one operation and
-returns a typed result, for example `Worktrees`, `LsRemote`, `Fetch`,
-`AddNewBranchWorktree`, and `MergeAddsNothing`. No other package builds a git
-command line.
+`git.Repo` runs git in one directory with one environment. Each method performs
+one operation and returns a typed result, for example `Worktrees`, `LsRemote`,
+`Fetch`, `AddNewBranchWorktree`, and `MergeAddsNothing`. No other package
+builds a git command line.
 
 A failed command returns a `*git.Error` with the output that git wrote to
 standard error. Commands that answer a question with exit code 1, such as
@@ -39,23 +39,23 @@ says nothing about the directory.
 
 ### `internal/config`
 
-`config.Load` finds the config directory and reads `config.toml`.
-`Config.LoadProjects` reads every project directory and returns
+`config.Open` finds the config directory, reads `config.toml`, and returns a
+`config.Store`. `Store.Projects` reads every project directory and returns
 `config.Projects`, which has two lists sorted by id:
 
 - `Valid` has the projects that a command can use. A `config.Project` holds its
   repositories as `config.Repository` values: one for a repository project, or
   the members of a group project in their order. Code that receives a project
   therefore never looks up a member and never meets an invalid one.
-- `Invalid` has the projects that break a rule. Each one holds the reason,
-  which names the file and the rule. `Projects.Get` returns that error, so a
+- `Invalid` has an `InvalidProjectError` for each project that breaks a rule.
+  The error names the file and the rule. `Projects.Get` returns it, so a
   command that needs the project fails, and `soto project list` can still show
-  it.
+  the project.
 
 The same function checks the members of a group when soto loads it and when
-`Config.AddGroup` registers it.
+`Store.AddGroup` registers it.
 
-`Config.AddRepository` and `Config.AddGroup` register projects. They write the
+`Store.AddRepository` and `Store.AddGroup` register projects. They write the
 project directory in a temporary directory inside the config directory, and
 then move it to its place with `os.Rename`. Another process therefore never
 sees a project without its `project.toml`, and an interrupted registration
@@ -64,10 +64,15 @@ existing project is never overwritten.
 
 ### `internal/workspace`
 
-This package holds the behavior of soto:
+This package holds the behavior of soto. `Manager` holds the home directory and
+the environment of git, and its methods are the operations that the commands
+need:
 
-- `Select` picks the project from the `-p` option or from the current
+- `SelectProject` picks the project from the `-p` option or from the current
   directory.
+- `AddRepository` registers the repository that contains a directory.
+  `SelectOrAddProject` does so only when no project has that repository, which
+  is the automatic registration of `soto create`.
 - `Find` and `List` find workspaces on disk. They compare the directories of
   the layout with the worktrees that Git reports.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
@@ -81,12 +86,19 @@ its remote and its base branch. `create` starts a new branch from that base, and
 
 This package does not know the command line and formats no report:
 
-- `Execute` and `Exec` pass a `Result` to a function for each repository, as
-  soon as it is known.
+- `Execute` and `Exec` report what happened in each repository as soon as it is
+  known, and return an error that joins every failure. `create` reports to a
+  `CreateReporter` and `remove` to a `RemoveReporter`. These interfaces have one
+  method for each kind of event, and `cli` implements them.
+- The results have typed values, such as `CreateAction` and `BranchOutcome`.
+  `cli` chooses the words for them.
+- The checks of one repository or workspace return one error, which joins every
+  failed check with `errors.Join`. A `CheckError` adds the id of the repository
+  or the branch of the workspace to it.
 - A failed check that an option or a command gets past has its own error type,
   such as `ForceError` or `BaseError`.
-- A `Runner` holds the environment and the output streams for setup scripts and
-  for the command of `soto exec`.
+- A `Runner` starts the programs of the user: setup scripts, the command of
+  `soto exec`, and the editor. It holds their environment and streams.
 
 ### `internal/cli`
 
@@ -96,20 +108,28 @@ the option or the command that gets past a failed check to the error message.
 It also contains the shell functions, the setup script template, and the
 picker.
 
+Each command has a struct with its options and two functions. The first one
+defines the command line and stores the options in the struct. The second one
+receives the struct and does the work, without access to cobra.
+
 `cli.Run` takes everything from its surroundings through one `cli.Env` value:
-the arguments, the output streams, the environment variables, the current
-directory, the home directory, and the picker function. `cli.Main` builds that
-value from the process. Tests build it themselves, so they run commands inside
-the test process without changing global state.
+the arguments, the streams, the environment, the current directory, the home
+directory, and the picker function. `cli.Main` builds that value from the
+process. Tests build it themselves, so they run commands inside the test
+process without changing global state.
+
+soto reads its own variables from `Env.Environ`, and gives the same environment
+without `SOTO_CD_FILE` to every program that it starts, git included. Only the
+search for the program itself uses the `PATH` of the process.
 
 ## Check first, then act
 
 `create` and `remove` have two phases, and the code separates them:
 
-1. A `Plan` function runs every check and changes nothing. It returns a plan,
-   or one error that joins every failed check with `errors.Join`.
-2. The `Execute` method of the plan makes the changes and reports a `Result`
-   for each repository. The command fails when one of them is a failure.
+1. A `Plan` method runs every check. It creates and deletes no worktree and no
+   branch. It returns a plan, or one error that joins every failed check.
+2. The `Execute` method of the plan makes the changes and reports the result
+   of each repository. It returns an error when one of them failed.
 
 The check phase turns most failures into "nothing happened". The execute
 phase does not undo its work when one repository fails. Both commands are
@@ -119,6 +139,13 @@ already gone.
 
 The check of `create` contacts the remote, so `PlanCreate` runs the check of
 each member in its own goroutine and collects the results in member order.
+
+The code also separates reading from deciding. One function reads the facts
+from Git and the disk, and another function without input or output decides
+what they mean. For example, `branchFacts` reads the base branch and whether a
+branch is merged, and `decideBranch` returns whether `remove` deletes the
+branch. The rules that protect the work of the user are therefore each in one
+place, and tests can cover every case without a repository.
 
 ## How soto uses Git
 
@@ -191,7 +218,10 @@ These details prevent errors that are easy to make:
   when another process has the lock of the repository's config file. soto tries
   the commands that write that file for about one second. `git worktree add`
   fails when it reads the entry of a worktree that another process is adding.
-  soto tries it up to three times. soto creates the branch and sets its
+  soto tries it up to three times, but only while the directory of the
+  worktree is free. When the directory is in use, git added the worktree and
+  failed later, for example in the `post-checkout` hook. Another attempt would
+  then report that the directory exists and hide the real reason. soto creates the branch and sets its
   upstream in separate commands, because `git worktree add -b` and `--track`
   leave the branch behind when they fail, and a second attempt cannot create it
   again.
@@ -231,11 +261,13 @@ Exit codes come from one place, `cli.Run`:
 - A `usageError` is an error of the command line, and gives exit code 2. The
   checks of options and arguments return it, and a command function can return
   it too, for example `switch` without a branch and without a terminal.
-- A command whose report already names the failures returns `errReported`, and
-  a picker that the user left returns `ErrPickAborted`. `Run` then exits with
-  code 1 without another message.
+- A command whose report already names the failures wraps its error in a
+  `reportedError`, and a picker that the user left returns `ErrPickAborted`.
+  `Run` then exits with code 1 without another message.
 - Any other error is printed with the prefix `soto:` and gives exit code 1.
-  `Run` prints each error that `errors.Join` composed on its own line.
+  `Run` prints each error that `errors.Join` composed on its own line. An
+  error that wraps others must therefore use `%w` only once, because Go does
+  not distinguish two `%w` from `errors.Join`.
 
 The shell integration is plain text. `soto shell init` prints a function for
 the shell, followed by the completion script that cobra generates. The
@@ -276,9 +308,15 @@ mise run check    # lint, test, and build
 | `build` | `go build ./...`      | That every package compiles                |
 | `check` | The three tasks above | Everything that a change must pass         |
 
-`.golangci.yml` configures the linter. Besides the default linters, it enables
-`depguard` for the import rules between packages, `usetesting` for the helpers
-of the `testing` package, and the `gofmt` formatter.
+`.golangci.yml` configures the linter. Besides the default linters and the
+`gofmt` formatter, it enables these linters:
+
+- `depguard` checks the import rules between packages.
+- `errorlint` finds comparisons and type assertions that miss a wrapped error.
+- `gocritic` and `revive` check style and common mistakes.
+- `modernize` finds code that a newer Go feature makes simpler.
+- `unparam` finds parameters and results that no caller needs.
+- `usetesting` checks that tests use the helpers of the `testing` package.
 
 The GitHub Actions workflow `.github/workflows/check.yml` runs
 `mise run check` for every pull request to `main` and every push to `main`. It
@@ -310,12 +348,19 @@ workspace root, so the tests run in parallel. The test process points
 `GIT_CONFIG_GLOBAL` to its own file, so the Git configuration of the user does
 not affect the results.
 
+The tests in `internal/workspace` cover the functions that only decide, with
+one table of cases for each function: what `create` does in a repository, which
+base branch it uses, what it fetches, and when `remove` keeps a worktree or a
+branch. A new case of such a rule belongs there. The tests in `internal/cli`
+then show that the commands read the facts correctly.
+
 The tests in `internal/config` cover the rules of the settings files.
 
 The tests in `internal/git` cover what a complete command cannot cause
 reliably: a git command that collides with another process, and one that is
 stopped. They put a program in `PATH` that fails or waits, and then runs the
-real git.
+real git. They also cover the environment that git gets, and a hook that
+fails.
 
 The picker is tested with a function that replaces the terminal. The drawing
 on a real terminal has no automated test.

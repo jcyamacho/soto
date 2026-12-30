@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,79 +14,88 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Config is the global configuration.
-type Config struct {
-	// Dir is the config directory.
-	Dir  string
-	Home string
-	// WorkspaceRoot is the directory that holds the workspaces of every
+// Store reads and registers the projects in the config directory.
+type Store struct {
+	// dir is the config directory.
+	dir  string
+	home string
+	// workspaceRoot is the directory that holds the workspaces of every
 	// project that sets no root of its own.
-	WorkspaceRoot string
+	workspaceRoot string
 }
 
-// Load finds the config directory and reads the global settings.
-func Load(getenv func(string) string, home string) (*Config, error) {
+// Open finds the config directory and reads the global settings. The directory
+// does not have to exist.
+func Open(getenv func(string) string, home string) (*Store, error) {
 	dir, err := configDir(getenv, home)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg := &Config{
-		Dir:           dir,
-		Home:          home,
-		WorkspaceRoot: filepath.Join(home, "soto"),
-	}
-
-	file := filepath.Join(cfg.Dir, "config.toml")
-
-	data, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	fileRoot, err := readGlobal(filepath.Join(dir, "config.toml"), home)
+	if err != nil {
 		return nil, err
 	}
 
-	if err == nil {
-		root, err := parseGlobal(data, home)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-
-		if root != "" {
-			cfg.WorkspaceRoot = root
-		}
+	envRoot, err := pathVariable(getenv, "SOTO_WORKSPACE_ROOT", home)
+	if err != nil {
+		return nil, err
 	}
 
-	if value := getenv("SOTO_WORKSPACE_ROOT"); value != "" {
-		root, err := expandPath(value, home)
-		if err != nil {
-			return nil, fmt.Errorf("SOTO_WORKSPACE_ROOT: %w", err)
-		}
-
-		cfg.WorkspaceRoot = root
-	}
-
-	return cfg, nil
+	return &Store{
+		dir:           dir,
+		home:          home,
+		workspaceRoot: cmp.Or(envRoot, fileRoot, filepath.Join(home, "soto")),
+	}, nil
 }
 
 func configDir(getenv func(string) string, home string) (string, error) {
-	if value := getenv("SOTO_CONFIG_DIR"); value != "" {
-		dir, err := expandPath(value, home)
-		if err != nil {
-			return "", fmt.Errorf("SOTO_CONFIG_DIR: %w", err)
-		}
-
-		return dir, nil
+	dir, err := pathVariable(getenv, "SOTO_CONFIG_DIR", home)
+	if err != nil || dir != "" {
+		return dir, err
 	}
 
-	if value := getenv("XDG_CONFIG_HOME"); value != "" {
-		dir, err := expandPath(value, home)
-		if err != nil {
-			return "", fmt.Errorf("XDG_CONFIG_HOME: %w", err)
-		}
-
-		return filepath.Join(dir, "soto"), nil
+	parent, err := pathVariable(getenv, "XDG_CONFIG_HOME", home)
+	if err != nil {
+		return "", err
 	}
 
-	return filepath.Join(home, ".config", "soto"), nil
+	return filepath.Join(cmp.Or(parent, filepath.Join(home, ".config")), "soto"), nil
+}
+
+// pathVariable returns the path that an environment variable sets, or an empty
+// string when the variable is not set.
+func pathVariable(getenv func(string) string, name, home string) (string, error) {
+	value := getenv(name)
+	if value == "" {
+		return "", nil
+	}
+
+	path, err := expandPath(value, home)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+
+	return path, nil
+}
+
+// readGlobal returns the workspace root that config.toml sets, or an empty
+// string when the file does not exist or does not set it.
+func readGlobal(file, home string) (string, error) {
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	root, err := parseGlobal(data, home)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", file, err)
+	}
+
+	return root, nil
 }
 
 // parseGlobal returns the workspace root that config.toml sets, or an empty
@@ -116,6 +126,7 @@ func parseGlobal(data []byte, home string) (string, error) {
 	return root, nil
 }
 
+// expandPath returns the absolute path that a setting names.
 func expandPath(path, home string) (string, error) {
 	switch {
 	case path == "~":
@@ -129,13 +140,14 @@ func expandPath(path, home string) (string, error) {
 	return "", fmt.Errorf("path %q must be absolute or start with ~", path)
 }
 
-// Tilde shortens a path inside the home directory to the form "~/...".
-func (c *Config) Tilde(path string) string {
-	if path == c.Home {
+// Tilde shortens a path inside the home directory to the form "~/...", which
+// the settings files accept.
+func Tilde(path, home string) string {
+	if path == home {
 		return "~"
 	}
 
-	if rest, ok := strings.CutPrefix(path, c.Home+string(filepath.Separator)); ok {
+	if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
 		return "~/" + rest
 	}
 

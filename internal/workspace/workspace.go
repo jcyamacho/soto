@@ -17,11 +17,30 @@ import (
 	"github.com/jcyamacho/soto/internal/git"
 )
 
-// Workspace states for the list.
+// Manager finds, creates, and removes the workspaces of projects.
+type Manager struct {
+	// Home is the home directory of the user.
+	Home string
+	// Environ is the environment of git, in the form of os.Environ. When it is
+	// nil, git gets the environment of the process.
+	Environ []string
+}
+
+func (m Manager) repo(dir string) git.Repo {
+	return git.Repo{Dir: dir, Environ: m.Environ}
+}
+
+// State is the condition of the worktrees of a workspace.
+type State string
+
 const (
-	stateClean      = "clean"
-	stateDirty      = "dirty"
-	stateIncomplete = "incomplete"
+	// StateClean is a workspace without changes.
+	StateClean State = "clean"
+	// StateDirty is a workspace with uncommitted changes or untracked files.
+	StateDirty State = "dirty"
+	// StateIncomplete is a workspace without a worktree of every repository on
+	// its branch.
+	StateIncomplete State = "incomplete"
 )
 
 // Workspace is one branch of one project on disk.
@@ -110,9 +129,9 @@ func samePath(a, b string) bool {
 
 // contains reports whether path is dir or is below dir.
 func contains(dir, path string) bool {
-	dir, path = canonical(dir), canonical(path)
+	rel, err := filepath.Rel(canonical(dir), canonical(path))
 
-	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func isDir(path string) bool {
@@ -123,13 +142,14 @@ func isDir(path string) bool {
 
 // scanner reads the worktrees of each repository once.
 type scanner struct {
+	manager Manager
 	// worktrees maps a repository project id to its worktrees by canonical
 	// path.
 	worktrees map[string]map[string]git.Worktree
 }
 
-func newScanner() *scanner {
-	return &scanner{worktrees: map[string]map[string]git.Worktree{}}
+func (m Manager) newScanner() *scanner {
+	return &scanner{manager: m, worktrees: map[string]map[string]git.Worktree{}}
 }
 
 func (s *scanner) repoWorktrees(ctx context.Context, repo config.Repository) (map[string]git.Worktree, error) {
@@ -141,7 +161,7 @@ func (s *scanner) repoWorktrees(ctx context.Context, repo config.Repository) (ma
 
 	// A source repository that no longer exists has no worktrees.
 	if _, err := os.Stat(repo.Path); !errors.Is(err, fs.ErrNotExist) {
-		worktrees, err := git.Repo{Dir: repo.Path}.Worktrees(ctx)
+		worktrees, err := s.manager.repo(repo.Path).Worktrees(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -181,13 +201,13 @@ func (s *scanner) members(ctx context.Context, p config.Project, dir string) ([]
 // Find looks for the workspace of a branch at the directory that the layout
 // gives it. The workspace exists when a worktree there is on the branch
 // according to Git. Otherwise the error is a NotFoundError.
-func Find(ctx context.Context, p config.Project, branch string) (Workspace, error) {
+func (m Manager) Find(ctx context.Context, p config.Project, branch string) (Workspace, error) {
 	ws := Workspace{Project: p, Branch: branch, Dir: workspaceDir(p, branch)}
 	if !isDir(ws.Dir) {
 		return Workspace{}, &NotFoundError{ProjectID: p.ID, Branch: branch}
 	}
 
-	members, err := newScanner().members(ctx, p, ws.Dir)
+	members, err := m.newScanner().members(ctx, p, ws.Dir)
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -204,9 +224,9 @@ func Find(ctx context.Context, p config.Project, branch string) (Workspace, erro
 // List returns the workspaces of the projects, sorted by project and
 // then by branch. It reads the branch of each workspace from Git and ignores
 // directories that are not workspaces.
-func List(ctx context.Context, projects []config.Project) ([]Workspace, error) {
+func (m Manager) List(ctx context.Context, projects []config.Project) ([]Workspace, error) {
 	var workspaces []Workspace
-	scan := newScanner()
+	scan := m.newScanner()
 
 	for _, p := range projects {
 		entries, err := os.ReadDir(p.WorkspacesDir())
@@ -254,25 +274,24 @@ func firstBranch(members []Member) string {
 	return ""
 }
 
-// State reports whether the workspace misses a member worktree, has changes,
-// or is clean.
-func (w Workspace) State(ctx context.Context) (string, error) {
-	for _, member := range w.Members {
-		if !member.on(w.Branch) || member.dirMissing() {
-			return stateIncomplete, nil
+// State reads the condition of a workspace.
+func (m Manager) State(ctx context.Context, ws Workspace) (State, error) {
+	for _, member := range ws.Members {
+		if !member.on(ws.Branch) || member.dirMissing() {
+			return StateIncomplete, nil
 		}
 	}
 
-	for _, member := range w.Members {
-		dirty, err := git.Repo{Dir: member.Dir}.IsDirty(ctx)
+	for _, member := range ws.Members {
+		dirty, err := m.repo(member.Dir).IsDirty(ctx)
 		if err != nil {
 			return "", err
 		}
 
 		if dirty {
-			return stateDirty, nil
+			return StateDirty, nil
 		}
 	}
 
-	return stateClean, nil
+	return StateClean, nil
 }

@@ -2,16 +2,15 @@ package workspace
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 )
 
 // linkFiles creates a symbolic link in dir for every entry directly inside
-// filesDir. It never replaces an existing file: it returns a warning for each
-// destination that exists and is not that link.
-func linkFiles(filesDir, dir string) (warnings []error, err error) {
+// filesDir. It never replaces an existing file. It returns the names of the
+// entries whose destination exists and is not that link, also when it fails.
+func linkFiles(filesDir, dir string) (skipped []string, err error) {
 	entries, err := os.ReadDir(filesDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -25,20 +24,22 @@ func linkFiles(filesDir, dir string) (warnings []error, err error) {
 		link := filepath.Join(dir, entry.Name())
 
 		err := os.Symlink(target, link)
-		if errors.Is(err, fs.ErrExist) {
-			if current, readErr := os.Readlink(link); readErr != nil || current != target {
-				warnings = append(warnings, fmt.Errorf("%s exists, so soto did not link %s", link, target))
-			}
-
-			continue
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			return skipped, err
 		}
 
-		if err != nil {
-			return warnings, err
+		if err != nil && !linksTo(link, target) {
+			skipped = append(skipped, entry.Name())
 		}
 	}
 
-	return warnings, nil
+	return skipped, nil
+}
+
+func linksTo(link, target string) bool {
+	current, err := os.Readlink(link)
+
+	return err == nil && current == target
 }
 
 // isProjectLink reports whether path is a symbolic link to an entry of

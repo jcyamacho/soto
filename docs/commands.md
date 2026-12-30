@@ -397,6 +397,11 @@ Opens the setup script of a repository project in the editor named by
 from a template and makes it executable. The template documents the `SOTO_*`
 variables and contains commented examples.
 
+The editor gets the environment of soto, except `SOTO_CD_FILE`. When soto
+receives an interrupt or a termination signal, it sends `SIGTERM` to the
+editor and waits up to 5 seconds for it to end. After that time soto kills the
+editor.
+
 The command fails for a group project.
 
 ## `soto shell init`

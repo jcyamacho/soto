@@ -47,7 +47,7 @@ func TestParseProjectRules(t *testing.T) {
 	}
 }
 
-func TestLoadFindsConfigDirectory(t *testing.T) {
+func TestOpenFindsConfigDirectory(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -64,22 +64,22 @@ func TestLoadFindsConfigDirectory(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg, err := Load(func(key string) string { return test.env[key] }, "/home/me")
+			store, err := Open(func(key string) string { return test.env[key] }, "/home/me")
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if cfg.Dir != test.want {
-				t.Errorf("got %s, want %s", cfg.Dir, test.want)
+			if store.dir != test.want {
+				t.Errorf("got %s, want %s", store.dir, test.want)
 			}
 		})
 	}
 }
 
-func TestLoadWorkspaceRoot(t *testing.T) {
+func TestOpenReadsWorkspaceRoot(t *testing.T) {
 	t.Parallel()
 
-	load := func(t *testing.T, content string, env map[string]string) (*Config, error) {
+	open := func(t *testing.T, content string, env map[string]string) (*Store, error) {
 		t.Helper()
 
 		dir := t.TempDir()
@@ -89,7 +89,7 @@ func TestLoadWorkspaceRoot(t *testing.T) {
 			}
 		}
 
-		return Load(func(key string) string {
+		return Open(func(key string) string {
 			if key == "SOTO_CONFIG_DIR" {
 				return dir
 			}
@@ -116,7 +116,7 @@ func TestLoadWorkspaceRoot(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg, err := load(t, test.content, test.env)
+			store, err := open(t, test.content, test.env)
 
 			switch {
 			case test.wantErr != "":
@@ -125,14 +125,14 @@ func TestLoadWorkspaceRoot(t *testing.T) {
 				}
 			case err != nil:
 				t.Fatal(err)
-			case cfg.WorkspaceRoot != test.want:
-				t.Errorf("got %s, want %s", cfg.WorkspaceRoot, test.want)
+			case store.workspaceRoot != test.want:
+				t.Errorf("got %s, want %s", store.workspaceRoot, test.want)
 			}
 		})
 	}
 }
 
-func TestLoadProjects(t *testing.T) {
+func TestProjects(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -157,9 +157,9 @@ func TestLoadProjects(t *testing.T) {
 		}
 	}
 
-	cfg := &Config{Dir: dir, Home: "/home/me", WorkspaceRoot: "/home/me/soto"}
+	store := &Store{dir: dir, home: "/home/me", workspaceRoot: "/home/me/soto"}
 
-	projects, err := cfg.LoadProjects()
+	projects, err := store.Projects()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,9 +206,9 @@ func TestLoadProjects(t *testing.T) {
 func TestAddGroupChecksMembers(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{Dir: t.TempDir(), Home: "/home/me"}
+	store := &Store{dir: t.TempDir(), home: "/home/me"}
 
-	if _, err := cfg.AddRepository("api", "/code/api"); err != nil {
+	if _, err := store.AddRepository("api", "/code/api"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -216,21 +216,21 @@ func TestAddGroupChecksMembers(t *testing.T) {
 		`project "nobody" is not registered`: {"api", "nobody"},
 		`member "api" is listed twice`:       {"api", "api"},
 	} {
-		if _, err := cfg.AddGroup("checkout", members); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := store.AddGroup("checkout", members); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got error %v, want it to contain %q", err, want)
 		}
 	}
 
-	added, err := cfg.AddGroup("checkout", []string{"api"})
+	added, err := store.AddGroup("checkout", []string{"api"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := cfg.AddGroup("nested", []string{"checkout"}); err == nil || !strings.Contains(err.Error(), "must be a repository project") {
+	if _, err := store.AddGroup("nested", []string{"checkout"}); err == nil || !strings.Contains(err.Error(), "must be a repository project") {
 		t.Errorf("got error %v", err)
 	}
 
-	projects, err := cfg.LoadProjects()
+	projects, err := store.Projects()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,11 +241,11 @@ func TestAddGroupChecksMembers(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesRelativeConfigDirectory(t *testing.T) {
+func TestOpenRefusesRelativeConfigDirectory(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"SOTO_CONFIG_DIR", "XDG_CONFIG_HOME"} {
-		_, err := Load(func(key string) string {
+		_, err := Open(func(key string) string {
 			if key == name {
 				return "relative"
 			}
@@ -262,17 +262,17 @@ func TestLoadRefusesRelativeConfigDirectory(t *testing.T) {
 func TestAddRepositoryNeverReplacesProject(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{Dir: t.TempDir(), Home: "/home/me"}
+	store := &Store{dir: t.TempDir(), home: "/home/me"}
 
-	if _, err := cfg.AddRepository("api", "/code/first"); err != nil {
+	if _, err := store.AddRepository("api", "/code/first"); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := cfg.AddRepository("api", "/code/second"); !errors.Is(err, ErrExists) {
+	if _, err := store.AddRepository("api", "/code/second"); !errors.Is(err, ErrExists) {
 		t.Fatalf("got error %v, want %v", err, ErrExists)
 	}
 
-	projects, err := cfg.LoadProjects()
+	projects, err := store.Projects()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestAddRepositoryNeverReplacesProject(t *testing.T) {
 		t.Errorf("got path %q", path)
 	}
 
-	entries, err := os.ReadDir(cfg.Dir)
+	entries, err := os.ReadDir(store.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,20 +299,20 @@ func TestAddRepositoryNeverReplacesProject(t *testing.T) {
 func TestAddRepositoryNeverShowsIncompleteProject(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{Dir: t.TempDir(), Home: "/home/me"}
+	store := &Store{dir: t.TempDir(), home: "/home/me"}
 	const count = 200
 	added := make(chan error, 1)
 
 	go func() {
 		var err error
 		for i := 0; i < count && err == nil; i++ {
-			_, err = cfg.AddRepository(fmt.Sprintf("p%d", i), "/code/api")
+			_, err = store.AddRepository(fmt.Sprintf("p%d", i), "/code/api")
 		}
 		added <- err
 	}()
 
 	for {
-		projects, err := cfg.LoadProjects()
+		projects, err := store.Projects()
 		if err != nil {
 			t.Fatal(err)
 		}

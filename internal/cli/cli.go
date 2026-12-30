@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -31,9 +31,9 @@ type Env struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
-	Getenv func(string) string
-	// Environ is the environment in the form of os.Environ. soto passes it to
-	// setup scripts and to the commands of soto exec.
+	// Environ is the environment in the form of os.Environ. soto reads its own
+	// variables from it and passes it to every program that it starts. Only the
+	// programs themselves are found through the PATH of the process.
 	Environ []string
 	// Dir is the current directory.
 	Dir  string
@@ -44,6 +44,25 @@ type Env struct {
 	Pick func(ctx context.Context, labels []string) (int, error)
 }
 
+func (e Env) getenv(name string) string {
+	for _, entry := range slices.Backward(e.Environ) {
+		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+			return value
+		}
+	}
+
+	return ""
+}
+
+// programEnviron returns the environment without SOTO_CD_FILE, which belongs to
+// the shell function. A program that wrote to that file would change the
+// directory of the shell.
+func (e Env) programEnviron() []string {
+	return slices.DeleteFunc(slices.Clone(e.Environ), func(entry string) bool {
+		return strings.HasPrefix(entry, "SOTO_CD_FILE=")
+	})
+}
+
 // usageError marks an invalid command line, which ends soto with exit code 2.
 type usageError struct{ error }
 
@@ -51,8 +70,16 @@ func usageErrorf(format string, args ...any) error {
 	return usageError{fmt.Errorf(format, args...)}
 }
 
+// reportedError marks the error of a command whose report already named every
+// failure.
+type reportedError struct{ error }
+
+// app holds what the commands share. A method with the suffix Command defines
+// the command line of a command: it stores the options in a struct and passes
+// them to the method that does the work.
 type app struct {
-	env Env
+	env        Env
+	workspaces workspace.Manager
 }
 
 // Main runs soto with the surroundings of the process and returns the exit
@@ -77,7 +104,6 @@ func Main(ctx context.Context) int {
 		Stdin:   os.Stdin,
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
-		Getenv:  os.Getenv,
 		Environ: os.Environ(),
 		Dir:     dir,
 		Home:    home,
@@ -89,7 +115,10 @@ func Main(ctx context.Context) int {
 
 // Run runs one soto command and returns the exit code.
 func Run(ctx context.Context, env Env) int {
-	a := &app{env: env}
+	a := &app{
+		env:        env,
+		workspaces: workspace.Manager{Home: env.Home, Environ: env.programEnviron()},
+	}
 
 	root := a.rootCommand()
 	root.SetArgs(env.Args)
@@ -98,22 +127,21 @@ func Run(ctx context.Context, env Env) int {
 	root.SetErr(env.Stderr)
 
 	err := root.ExecuteContext(ctx)
-	_, isUsage := errors.AsType[usageError](err)
-
-	switch {
-	case err == nil:
+	if err == nil {
 		return 0
-	case errors.Is(err, errReported) || errors.Is(err, ErrPickAborted):
+	}
+
+	if _, reported := errors.AsType[reportedError](err); reported || errors.Is(err, ErrPickAborted) {
 		return 1
-	case isUsage:
+	}
+
+	if _, isUsage := errors.AsType[usageError](err); isUsage {
 		logf(env.Stderr, "soto: %v\nRun 'soto --help' for usage.", err)
 
 		return 2
 	}
 
-	for _, failure := range failures(err) {
-		logf(env.Stderr, "soto: %v%s", failure, hint(failure))
-	}
+	printError(env.Stderr, err)
 
 	return 1
 }
@@ -186,83 +214,65 @@ func helpOrUnknown(cmd *cobra.Command, args []string) error {
 	return cmd.Help()
 }
 
-func (a *app) addProjectFlag(cmd *cobra.Command) {
-	cmd.Flags().StringP("project", "p", "", "id of the project to act on")
+// projectFlag adds the option -p, which stores its value in id.
+func (a *app) projectFlag(cmd *cobra.Command, id *string) {
+	cmd.Flags().StringVarP(id, "project", "p", "", "id of the project to act on")
 	_ = cmd.RegisterFlagCompletionFunc("project", a.completeProjects)
 }
 
-func (a *app) load() (*config.Config, config.Projects, error) {
-	cfg, err := config.Load(a.env.Getenv, a.env.Home)
-	if err != nil {
-		return nil, config.Projects{}, err
-	}
-
-	projects, err := cfg.LoadProjects()
-
-	return cfg, projects, err
+func (a *app) store() (*config.Store, error) {
+	return config.Open(a.env.getenv, a.env.Home)
 }
 
-// selectProject picks the project from the -p option or from the current
-// directory.
-func (a *app) selectProject(cmd *cobra.Command, projects config.Projects) (config.Project, error) {
-	id, _ := cmd.Flags().GetString("project")
+func (a *app) projects() (config.Projects, error) {
+	store, err := a.store()
+	if err != nil {
+		return config.Projects{}, err
+	}
 
-	p, err := workspace.Select(cmd.Context(), projects, id, a.env.Dir)
+	return store.Projects()
+}
+
+// project returns the project of the option -p, or the one of the current
+// directory when id is empty.
+func (a *app) project(ctx context.Context, id string) (config.Project, error) {
+	projects, err := a.projects()
+	if err != nil {
+		return config.Project{}, err
+	}
+
+	p, err := a.workspaces.SelectProject(ctx, projects, id, a.env.Dir)
 	if errors.Is(err, workspace.ErrNoProject) {
-		return p, errors.New("the current directory is not inside a workspace or a registered repository; pass -p <project>")
+		return config.Project{}, errors.New("the current directory is not inside a workspace or a registered repository; pass -p <project>")
 	}
 
 	return p, err
 }
 
-// selectOrRegister picks the project like selectProject, and registers the
-// repository of the current directory when no project has it.
-func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects config.Projects) (config.Project, error) {
-	ctx := cmd.Context()
-	id, _ := cmd.Flags().GetString("project")
-
-	p, err := workspace.Select(ctx, projects, id, a.env.Dir)
-	if !errors.Is(err, workspace.ErrNoProject) {
-		return p, err
-	}
-
-	source, err := workspace.SourceRepository(ctx, cfg, a.env.Dir)
-	if errors.Is(err, workspace.ErrNotRepository) {
-		return p, fmt.Errorf("the current directory is not inside a workspace or a Git repository; pass -p <project>\n%w", err)
-	}
+// projectOrAll returns the project of the option -p, or every valid project
+// when id is empty.
+func (a *app) projectOrAll(id string) ([]config.Project, error) {
+	projects, err := a.projects()
 	if err != nil {
-		return p, err
+		return nil, err
 	}
 
-	p, err = cfg.AddRepository(filepath.Base(source), source)
-	if errors.Is(err, config.ErrExists) {
-		if other, ok := registeredMeanwhile(cfg, filepath.Base(source), source); ok {
-			return other, nil
-		}
-	}
-	if errors.Is(err, config.ErrExists) || errors.Is(err, config.ErrInvalidID) {
-		return p, fmt.Errorf("cannot register %s: %w\nregister it under another id with: soto project add --id <id> %s", cfg.Tilde(source), err, source)
-	}
-	if err != nil {
-		return p, err
-	}
-
-	logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(source))
-
-	return p, nil
-}
-
-// registeredMeanwhile returns the project of the repository at source when
-// another soto process registered it after this process loaded the projects.
-func registeredMeanwhile(cfg *config.Config, id, source string) (config.Project, bool) {
-	projects, err := cfg.LoadProjects()
-	if err != nil {
-		return config.Project{}, false
+	if id == "" {
+		return projects.Valid, nil
 	}
 
 	p, err := projects.Get(id)
+	if err != nil {
+		return nil, err
+	}
 
-	return p, err == nil && !p.Group && p.Repos[0].Path == source
+	return []config.Project{p}, nil
+}
+
+// runner starts programs that write their standard output to stdout and get no
+// input.
+func (a *app) runner(stdout io.Writer) workspace.Runner {
+	return workspace.Runner{Environ: a.env.programEnviron(), Stdout: stdout, Stderr: a.env.Stderr}
 }
 
 // arrive reports the directory that the shell changes to: on standard output
@@ -272,7 +282,7 @@ func (a *app) arrive(dir string) error {
 		return err
 	}
 
-	file := a.env.Getenv("SOTO_CD_FILE")
+	file := a.env.getenv("SOTO_CD_FILE")
 	if file == "" {
 		return nil
 	}

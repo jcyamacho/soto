@@ -9,18 +9,20 @@ import (
 )
 
 // Target finds the workspace that a command runs in: the workspace of branch,
-// or, when branch is empty, the workspace of p that contains dir. Every
-// member worktree must be on the branch of the workspace, and the error joins
-// every failed check.
-func Target(ctx context.Context, p config.Project, branch, dir string) (Workspace, error) {
-	ws, err := locate(ctx, p, branch, dir)
+// or, when branch is empty, the workspace of p that contains dir. Every member
+// worktree must be on the branch of the workspace. Otherwise the error joins a
+// CheckError for each member that is not.
+func (m Manager) Target(ctx context.Context, p config.Project, branch, dir string) (Workspace, error) {
+	ws, err := m.locate(ctx, p, branch, dir)
 	if err != nil {
 		return Workspace{}, err
 	}
 
 	var errs []error
 	for _, member := range ws.Members {
-		errs = append(errs, checkOnBranch(ws, member))
+		if err := checkOnBranch(ws, member); err != nil {
+			errs = append(errs, &CheckError{Subject: member.Repo.ID, Err: err})
+		}
 	}
 
 	if err := errors.Join(errs...); err != nil {
@@ -30,12 +32,12 @@ func Target(ctx context.Context, p config.Project, branch, dir string) (Workspac
 	return ws, nil
 }
 
-func locate(ctx context.Context, p config.Project, branch, dir string) (Workspace, error) {
+func (m Manager) locate(ctx context.Context, p config.Project, branch, dir string) (Workspace, error) {
 	if branch != "" {
-		return Find(ctx, p, branch)
+		return m.Find(ctx, p, branch)
 	}
 
-	workspaces, err := List(ctx, []config.Project{p})
+	workspaces, err := m.List(ctx, []config.Project{p})
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -52,27 +54,30 @@ func locate(ctx context.Context, p config.Project, branch, dir string) (Workspac
 func checkOnBranch(ws Workspace, member Member) error {
 	switch {
 	case !member.Worktree:
-		return &MissingWorktreeError{ProjectID: ws.Project.ID, Branch: ws.Branch, RepoID: member.Repo.ID, Dir: member.Dir}
+		return &MissingWorktreeError{ProjectID: ws.Project.ID, Branch: ws.Branch, Dir: member.Dir}
 	case member.dirMissing():
-		return fmt.Errorf("%s: %w", member.Repo.ID, deletedDirError(member.Dir, member.Repo))
+		return deletedDirError(member.Dir, member.Repo)
 	case !member.on(ws.Branch):
-		return fmt.Errorf("%s: the worktree at %s is on %s, not branch %q", member.Repo.ID, member.Dir, member.checkout(), ws.Branch)
+		return fmt.Errorf("the worktree at %s is on %s, not branch %q", member.Dir, member.checkout(), ws.Branch)
 	}
 
 	return nil
 }
 
-// Exec runs a command in every member worktree, one after another in the
-// order of the members, and reports one result for each. It continues after a
-// failure.
-func (w Workspace) Exec(ctx context.Context, runner Runner, command []string, report func(Result)) {
+// Exec runs a command in every member worktree, one after another in the order
+// of the members. It calls report after each one, with the error of the command
+// or nil. It continues after a failure and returns all failures.
+func (w Workspace) Exec(ctx context.Context, runner Runner, command []string, report func(repoID string, err error)) error {
+	var failures []error
+
 	for _, member := range w.Members {
-		if err := runner.run(ctx, member.Dir, nil, command[0], command[1:]...); err != nil {
-			report(failed(member.Repo.ID, err))
+		err := runner.Run(ctx, member.Dir, nil, command[0], command[1:]...)
+		report(member.Repo.ID, err)
 
-			continue
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", member.Repo.ID, err))
 		}
-
-		report(Result{RepoID: member.Repo.ID, Status: StatusOK})
 	}
+
+	return errors.Join(failures...)
 }

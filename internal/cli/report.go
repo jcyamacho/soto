@@ -10,65 +10,99 @@ import (
 	"github.com/jcyamacho/soto/internal/workspace"
 )
 
-// errReported ends a command with exit code 1 after its report named every
-// failure.
-var errReported = errors.New("the report names the failures")
-
-// report writes the results of a command to standard error, one line for each.
+// report writes what a command did to standard error, one line for each
+// repository.
 type report struct {
 	w       io.Writer
 	idWidth int
-	failed  bool
 }
 
-func newReport(w io.Writer, p config.Project) *report {
+var (
+	_ workspace.CreateReporter = report{}
+	_ workspace.RemoveReporter = report{}
+)
+
+func newReport(w io.Writer, p config.Project) report {
 	width := 0
 	for _, repo := range p.Repos {
 		width = max(width, len(repo.ID))
 	}
 
-	return &report{w: w, idWidth: width}
+	return report{w: w, idWidth: width}
 }
 
-func (r *report) add(result workspace.Result) {
-	r.failed = r.failed || result.Failed()
-
-	switch {
-	case result.Status == workspace.StatusWarning && result.RepoID == "":
-		logf(r.w, "warning: %v", result.Err)
-	case result.Status == workspace.StatusWarning:
-		logf(r.w, "warning: %s: %v", result.RepoID, result.Err)
-	case result.RepoID == "":
-		logf(r.w, "soto: %v", result.Err)
-	default:
-		line := fmt.Sprintf("%-*s  %-7s  %s", r.idWidth, result.RepoID, result.Status, resultDetail(result))
-		logf(r.w, "%s", strings.TrimRight(line, " "))
-	}
+func (r report) line(repoID, status, detail string) {
+	line := fmt.Sprintf("%-*s  %-7s  %s", r.idWidth, repoID, status, detail)
+	logf(r.w, "%s", strings.TrimRight(line, " "))
 }
 
-// err returns errReported when a result is a failure.
-func (r *report) err() error {
-	if r.failed {
-		return errReported
-	}
+// Outdated implements workspace.CreateReporter.
+func (r report) Outdated(repoID string, reason error) {
+	// Git explains the failure in the first lines, and gives general advice
+	// after an empty line.
+	text, _, _ := strings.Cut(reason.Error(), "\n\n")
+	text = strings.ReplaceAll(text, "\n", "; ")
 
-	return nil
+	logf(r.w, "warning: %s: %s; soto continues with what Git has locally, which can be out of date", repoID, text)
 }
 
-func resultDetail(result workspace.Result) string {
-	switch {
-	case result.Err != nil:
-		return result.Err.Error()
-	case result.Status == workspace.StatusRemoved:
-		return removalDetail(result)
-	case result.From != "":
-		return result.Branch + " from " + result.From
+// Created implements workspace.CreateReporter.
+func (r report) Created(result workspace.CreateResult) {
+	if result.Err != nil {
+		r.line(result.RepoID, "failed", result.Err.Error())
+
+		return
 	}
 
-	return result.Branch
+	detail := result.Branch
+	if result.From != "" {
+		detail += " from " + result.From
+	}
+
+	r.line(result.RepoID, actionStatus(result.Action), detail)
 }
 
-func removalDetail(result workspace.Result) string {
+func actionStatus(action workspace.CreateAction) string {
+	switch action {
+	case workspace.KeepWorktree:
+		return "exists"
+	case workspace.ReuseBranch:
+		return "reused"
+	case workspace.TrackBranch:
+		return "tracked"
+	case workspace.CreateBranch:
+		return "created"
+	}
+
+	return "unknown"
+}
+
+// LinkSkipped implements workspace.CreateReporter.
+func (r report) LinkSkipped(link, target string) {
+	logf(r.w, "warning: %s exists, so soto did not link %s", link, target)
+}
+
+// LinksFailed implements workspace.CreateReporter.
+func (r report) LinksFailed(err error) { logf(r.w, "soto: %v", err) }
+
+// SetupFailed implements workspace.CreateReporter.
+func (r report) SetupFailed(repoID string, err error) { r.line(repoID, "setup-failed", err.Error()) }
+
+// Removed implements workspace.RemoveReporter.
+func (r report) Removed(result workspace.RemoveResult) {
+	if result.Err != nil {
+		r.line(result.RepoID, "failed", result.Err.Error())
+
+		return
+	}
+
+	r.line(result.RepoID, "removed", removalDetail(result))
+}
+
+// DirFailed implements workspace.RemoveReporter.
+func (r report) DirFailed(err error) { logf(r.w, "soto: %v", err) }
+
+func removalDetail(result workspace.RemoveResult) string {
 	switch result.Outcome {
 	case workspace.BranchDeleted:
 		return result.Branch + ", branch deleted"
@@ -89,20 +123,48 @@ func removalDetail(result workspace.Result) string {
 	}
 }
 
-// failures returns the errors that errors.Join composed into err, or err itself
-// when it is not a joined error.
-func failures(err error) []error {
+// executed reports the result of the command of exec in one repository.
+func (r report) executed(repoID string, err error) {
+	if err != nil {
+		r.line(repoID, "failed", err.Error())
+
+		return
+	}
+
+	r.line(repoID, "ok", "")
+}
+
+// printError writes the error that ended a command, with one line for each
+// failed check.
+func printError(w io.Writer, err error) {
+	for _, failed := range split(err) {
+		check, ok := errors.AsType[*workspace.CheckError](failed)
+		if !ok {
+			logf(w, "soto: %v%s", failed, hint(failed))
+
+			continue
+		}
+
+		for _, reason := range split(check.Err) {
+			logf(w, "soto: %s: %v%s", check.Subject, reason, hint(reason))
+		}
+	}
+}
+
+// split returns the errors that errors.Join composed, or only err when it is
+// not composed.
+func split(err error) []error {
 	joined, ok := err.(interface{ Unwrap() []error })
 	if !ok {
 		return []error{err}
 	}
 
-	var all []error
-	for _, err := range joined.Unwrap() {
-		all = append(all, failures(err)...)
+	var errs []error
+	for _, e := range joined.Unwrap() {
+		errs = append(errs, split(e)...)
 	}
 
-	return all
+	return errs
 }
 
 // hint returns the text that tells the user which option or command gets past
@@ -120,8 +182,8 @@ func hint(err error) string {
 		return fmt.Sprintf("; complete the workspace with: soto create -p %s %s", missing.ProjectID, missing.Branch)
 	}
 
-	if _, ok := errors.AsType[*workspace.BaseError](err); ok {
-		return " or pass --base"
+	if base, ok := errors.AsType[*workspace.BaseError](err); ok {
+		return fmt.Sprintf("; set base in %s or pass --base", base.File)
 	}
 
 	if errors.Is(err, workspace.ErrOutsideWorkspace) {

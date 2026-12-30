@@ -20,15 +20,15 @@ const defaultRemote = "origin"
 // soto must use.
 var errAmbiguousRemote = errors.New("cannot choose a remote")
 
-// source is a source repository. It owns the rules that choose the remote and
-// the base branch, so that create and remove always agree on them.
+// source is a source repository. It chooses the remote and the base branch, so
+// that create and remove always agree on them.
 type source struct {
 	config.Repository
-	git git.Repo
+	repo git.Repo
 }
 
-func newSource(repo config.Repository) source {
-	return source{Repository: repo, git: git.Repo{Dir: repo.Path}}
+func (m Manager) source(repo config.Repository) source {
+	return source{Repository: repo, repo: m.repo(repo.Path)}
 }
 
 // worktrees lists the worktrees of the repository after it made sure that the
@@ -42,7 +42,7 @@ func (s source) worktrees(ctx context.Context) ([]git.Worktree, error) {
 		return nil, err
 	}
 
-	worktrees, err := s.git.Worktrees(ctx)
+	worktrees, err := s.repo.Worktrees(ctx)
 	if errors.Is(err, git.ErrNotRepository) {
 		return nil, fmt.Errorf("path %s is not a Git repository that soto can use: %w", s.Path, err)
 	}
@@ -65,7 +65,7 @@ func (s source) worktrees(ctx context.Context) ([]git.Worktree, error) {
 // remoteName chooses the remote that soto uses. The name is empty when the
 // repository has no such remote.
 func (s source) remoteName(ctx context.Context) (string, error) {
-	remotes, err := s.git.Remotes(ctx)
+	remotes, err := s.repo.Remotes(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -103,20 +103,21 @@ func (r remoteState) inUse() bool { return r.name != "" && !r.empty }
 // branch of a remote that the user added and has not pushed to or fetched
 // from.
 func (s source) recordedRemote(ctx context.Context, name string) (remoteState, error) {
-	state := remoteState{name: name}
 	if name == "" {
-		return state, nil
+		return remoteState{}, nil
 	}
 
-	_, onRemote, err := s.git.Branches(ctx, name)
+	_, onRemote, err := s.repo.Branches(ctx, name)
 	if err != nil {
-		return state, err
+		return remoteState{}, err
 	}
 
-	state.empty = len(onRemote) == 0
-	state.defaultBranch, _, err = s.git.RemoteDefaultBranch(ctx, name)
+	defaultBranch, err := s.repo.RemoteDefaultBranch(ctx, name)
+	if err != nil {
+		return remoteState{}, err
+	}
 
-	return state, err
+	return remoteState{name: name, empty: len(onRemote) == 0, defaultBranch: defaultBranch}, nil
 }
 
 // baseBranch is the branch that new branches start from and that remove
@@ -147,38 +148,41 @@ func (b baseBranch) ref() string {
 	return git.RemoteRef(b.remote, b.name)
 }
 
-// baseBranch applies the rule for the base branch: the key base, or else the
-// default branch of the remote, or else the current branch of a repository that
-// uses no remote.
-func (s source) baseBranch(ctx context.Context, remote remoteState) (baseBranch, error) {
+// chooseBase applies the rule for the base branch: the branch that the key base
+// names, or else the default branch of the remote, or else the current branch
+// of a repository that uses no remote.
+func chooseBase(configured string, remote remoteState, current string) baseBranch {
 	if remote.inUse() {
-		return baseBranch{name: cmp.Or(s.Base, remote.defaultBranch), remote: remote.name}, nil
+		return baseBranch{name: cmp.Or(configured, remote.defaultBranch), remote: remote.name}
 	}
 
-	if s.Base != "" {
-		return baseBranch{name: s.Base}, nil
+	return baseBranch{name: cmp.Or(configured, current)}
+}
+
+func (s source) baseBranch(ctx context.Context, remote remoteState) (baseBranch, error) {
+	current, err := s.repo.CurrentBranch(ctx)
+	if err != nil {
+		return baseBranch{}, err
 	}
 
-	current, _, err := s.git.CurrentBranch(ctx)
-
-	return baseBranch{name: current}, err
+	return chooseBase(s.Base, remote, current), nil
 }
 
 // Branches returns the names of the local branches and of the branches that Git
 // knows on the remote, for every repository of the project. They are sorted and
 // have no duplicates.
-func Branches(ctx context.Context, p config.Project) ([]string, error) {
+func (m Manager) Branches(ctx context.Context, p config.Project) ([]string, error) {
 	var all []string
 
 	for _, repo := range p.Repos {
-		s := newSource(repo)
+		s := m.source(repo)
 
 		remote, err := s.remoteName(ctx)
 		if err != nil {
 			return nil, err
 		}
 
-		local, onRemote, err := s.git.Branches(ctx, remote)
+		local, onRemote, err := s.repo.Branches(ctx, remote)
 		if err != nil {
 			return nil, err
 		}

@@ -162,6 +162,31 @@ func TestReportsCommandThatKeepsFailing(t *testing.T) {
 	}
 }
 
+func TestAddWorktreeReportsFailedHook(t *testing.T) {
+	t.Parallel()
+
+	repo := newClone(t)
+	hook := "#!/bin/sh\necho 'the hook failed' >&2\nexit 2\n"
+	writeFile(t, filepath.Join(repo.Dir, ".git", "hooks", "post-checkout"), hook, 0o755)
+
+	err := repo.AddNewBranchWorktree(t.Context(), filepath.Join(t.TempDir(), "worktree"), "new", "main")
+
+	if gitErr, ok := errors.AsType[*Error](err); !ok || !strings.Contains(gitErr.Stderr, "the hook failed") {
+		t.Errorf("got error %v, want the message of the hook", err)
+	}
+}
+
+func TestGitGetsEnvironmentOfRepo(t *testing.T) {
+	t.Parallel()
+
+	repo := newClone(t)
+	repo.Environ = append(os.Environ(), "GIT_DIR="+filepath.Join(t.TempDir(), "missing"))
+
+	if _, err := repo.Worktrees(t.Context()); !errors.Is(err, ErrNotRepository) {
+		t.Errorf("got error %v, want %v", err, ErrNotRepository)
+	}
+}
+
 func TestInterruptedWorktreeIsDiscarded(t *testing.T) {
 	repo := newClone(t)
 	dir := filepath.Join(t.TempDir(), "worktree")
@@ -212,7 +237,7 @@ func TestInterruptedWorktreeIsDiscarded(t *testing.T) {
 func TestErrNotRepository(t *testing.T) {
 	plain := t.TempDir()
 
-	if _, err := CommonDir(t.Context(), plain); !errors.Is(err, ErrNotRepository) {
+	if _, err := (Repo{Dir: plain}).CommonDir(t.Context()); !errors.Is(err, ErrNotRepository) {
 		t.Errorf("CommonDir: got error %v, want %v", err, ErrNotRepository)
 	}
 
@@ -223,13 +248,13 @@ func TestErrNotRepository(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := CommonDir(canceled, plain); err == nil || errors.Is(err, ErrNotRepository) {
+	if _, err := (Repo{Dir: plain}).CommonDir(canceled); err == nil || errors.Is(err, ErrNotRepository) {
 		t.Errorf("canceled: got error %v", err)
 	}
 
 	t.Setenv("PATH", t.TempDir())
 
-	if _, err := CommonDir(t.Context(), plain); err == nil || errors.Is(err, ErrNotRepository) {
+	if _, err := (Repo{Dir: plain}).CommonDir(t.Context()); err == nil || errors.Is(err, ErrNotRepository) {
 		t.Errorf("without git: got error %v", err)
 	}
 }

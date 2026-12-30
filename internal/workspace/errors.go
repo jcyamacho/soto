@@ -3,6 +3,8 @@ package workspace
 import (
 	"errors"
 	"fmt"
+
+	"github.com/jcyamacho/soto/internal/git"
 )
 
 var (
@@ -11,11 +13,24 @@ var (
 	ErrNoProject = errors.New("no project selected")
 	// ErrNotRepository reports a directory that is not inside a Git
 	// repository.
-	ErrNotRepository = errors.New("not inside a Git repository")
+	ErrNotRepository = git.ErrNotRepository
 	// ErrOutsideWorkspace reports that no branch was given and that the current
 	// directory does not select a workspace.
 	ErrOutsideWorkspace = errors.New("the current directory is not inside a workspace")
 )
+
+// CheckError reports the failed checks of one repository or of one workspace. A
+// command with a failed check changes nothing.
+type CheckError struct {
+	// Subject is the id of the repository or the branch of the workspace.
+	Subject string
+	// Err joins the failed checks.
+	Err error
+}
+
+func (e *CheckError) Error() string { return e.Subject + ": " + e.Err.Error() }
+
+func (e *CheckError) Unwrap() error { return e.Err }
 
 // NotFoundError reports a branch that has no workspace.
 type NotFoundError struct {
@@ -32,14 +47,11 @@ func (e *NotFoundError) Error() string {
 type MissingWorktreeError struct {
 	ProjectID string
 	Branch    string
-	RepoID    string
 	// Dir is where the worktree belongs.
 	Dir string
 }
 
-func (e *MissingWorktreeError) Error() string {
-	return fmt.Sprintf("%s: no worktree at %s", e.RepoID, e.Dir)
-}
+func (e *MissingWorktreeError) Error() string { return "no worktree at " + e.Dir }
 
 // BaseError reports that create has no commit to start a new branch from.
 type BaseError struct {
@@ -48,9 +60,7 @@ type BaseError struct {
 	File string
 }
 
-func (e *BaseError) Error() string {
-	return fmt.Sprintf("%s; set base in %s", e.Reason, e.File)
-}
+func (e *BaseError) Error() string { return e.Reason }
 
 // ForceError reports a failed check of remove that RemoveOptions.Force skips.
 type ForceError struct {
@@ -61,15 +71,14 @@ type ForceError struct {
 
 func (e *ForceError) Error() string { return e.Reason }
 
-// joinChecks joins the failed checks of one repository or one branch, and adds
-// its name to each of them. It ignores nil errors.
-func joinChecks(name string, errs ...error) error {
-	named := make([]error, len(errs))
-	for i, err := range errs {
-		if err != nil {
-			named[i] = fmt.Errorf("%s: %w", name, err)
-		}
-	}
-
-	return errors.Join(named...)
+// RegisterError reports a repository that soto cannot register under the name
+// of its directory. Another id can work.
+type RegisterError struct {
+	// Path is the main worktree of the repository.
+	Path string
+	Err  error
 }
+
+func (e *RegisterError) Error() string { return fmt.Sprintf("cannot register %s: %v", e.Path, e.Err) }
+
+func (e *RegisterError) Unwrap() error { return e.Err }
