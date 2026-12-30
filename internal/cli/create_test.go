@@ -229,6 +229,55 @@ func TestCreateWithoutRemoteStartsFromConfiguredBase(t *testing.T) {
 	wantEqual(t, exists(w.workspace("local", "x", "other.txt")), false)
 }
 
+func TestCreateStartsFromConfiguredBaseOfRemote(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+	w.setBase("api", api, "develop")
+	w.push(remote, "develop", "develop.txt")
+
+	res := w.ok(api, "create", "x")
+
+	wantContains(t, res.stderr, "api  created  x from origin/develop")
+	wantEqual(t, exists(w.workspace("api", "x", "develop.txt")), true)
+}
+
+func TestCreateRefusesDestinationWithOtherFiles(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	notes := w.workspace("api", "x", "notes.txt")
+	writeFile(t, notes, "mine\n", 0o644)
+
+	res := w.fails(1, api, "create", "x")
+
+	wantContains(t, res.stderr, "exists and is not a worktree of")
+	wantEqual(t, hasBranch(api, "x"), false)
+	wantEqual(t, readFile(t, notes), "mine\n")
+}
+
+func TestCreateRefusesInvalidProjectPath(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	linked := filepath.Join(w.home, "linked")
+	git(t, api, "worktree", "add", "--quiet", "-b", "linked", linked)
+	plain := filepath.Join(w.home, "plain")
+	writeFile(t, filepath.Join(plain, "notes.txt"), "notes\n", 0o644)
+
+	for path, reason := range map[string]string{
+		filepath.Join(w.home, "missing"): "does not exist",
+		plain:                            "is not a Git repository",
+		w.remote("bare"):                 "is a bare repository",
+		linked:                           "is not the main worktree",
+	} {
+		w.setBase("broken", path, "main")
+
+		res := w.fails(1, w.home, "create", "-p", "broken", "x")
+
+		wantContains(t, res.stderr, reason)
+		wantEqual(t, exists(w.workspace("broken")), false)
+	}
+}
+
 func TestCreateNoFetchUsesLocalRemoteState(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")

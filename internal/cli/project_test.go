@@ -1,0 +1,70 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestProjectAddAndList(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.ok(api, "create", "x")
+
+	// A linked worktree registers the main worktree of its repository.
+	res := w.fails(1, w.workspace("api", "x"), "project", "add")
+	wantContains(t, res.stderr, "already exists")
+
+	w.ok(w.home, "project", "add", "--id", "site", web)
+	w.ok(w.home, "project", "add", "--id", "checkout", "--member", "api", "--member", "site")
+	wantEqual(t, readFile(t, filepath.Join(w.config, "projects", "checkout", "project.toml")), "members = [\"api\", \"site\"]\n")
+
+	res = w.fails(1, w.home, "project", "add", "--id", "nested", "--member", "checkout")
+	wantContains(t, res.stderr, "must be a repository project")
+	w.fails(1, w.home, "project", "add", "--id", "ghost", "--member", "nobody")
+	w.fails(2, w.home, "project", "add", "--member", "api")
+	w.fails(1, w.home, "project", "add", w.home)
+
+	writeFile(t, filepath.Join(w.config, "projects", "broken", "project.toml"), "path = \"relative\"\n", 0o644)
+	if err := os.RemoveAll(web); err != nil {
+		t.Fatal(err)
+	}
+
+	res = w.ok(w.home, "project", "list")
+	wantContains(t, res.stdout, "api")
+	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "broken - - invalid")
+	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "checkout group api,site ok")
+	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "site repository "+web+" missing")
+	wantContains(t, res.stderr, "broken/project.toml: path: path \"relative\" must be absolute or start with ~")
+
+	// A command that needs the invalid project names the file and the rule.
+	res = w.fails(1, w.home, "list", "-p", "broken")
+	wantContains(t, res.stderr, "broken/project.toml")
+}
+
+func TestProjectSetupCreatesScriptFromTemplate(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.group("checkout", api)
+	w.env["EDITOR"] = "true"
+
+	w.ok(api, "project", "setup")
+
+	script := filepath.Join(w.config, "projects", "api", "setup")
+	wantContains(t, readFile(t, script), "# Setup script for new worktrees of this project.")
+
+	info, err := os.Stat(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEqual(t, info.Mode().Perm()&0o111 != 0, true)
+
+	// An existing script stays as it is.
+	writeFile(t, script, "#!/bin/sh\n", 0o755)
+	w.ok(api, "project", "setup")
+	wantEqual(t, readFile(t, script), "#!/bin/sh\n")
+
+	res := w.fails(1, w.home, "project", "setup", "-p", "checkout")
+	wantContains(t, res.stderr, "group project")
+}

@@ -1,0 +1,229 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestRemoveRefusesChangesAndForceDiscardsThem(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "x")
+	dir := w.workspace("api", "x")
+	writeFile(t, filepath.Join(dir, "untracked.txt"), "work\n", 0o644)
+
+	res := w.fails(1, api, "remove", "x")
+	wantContains(t, res.stderr, "uncommitted changes or untracked files")
+	wantEqual(t, exists(dir), true)
+
+	res = w.ok(api, "remove", "--force", "x")
+	wantContains(t, res.stderr, "api  removed  x, branch deleted")
+	wantEqual(t, exists(dir), false)
+	wantEqual(t, hasBranch(api, "x"), false)
+
+	// The directory of the project goes with its last workspace, and the
+	// workspace root stays.
+	wantEqual(t, exists(w.workspace("api")), false)
+	wantEqual(t, exists(w.root), true)
+}
+
+func TestRemoveDeletesSquashedBranchAndKeepsUnmergedBranch(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "squashed")
+	w.ok(api, "create", "unmerged")
+	w.ok(api, "create", "discarded")
+	commitFile(t, w.workspace("api", "squashed"), "squashed.txt")
+	commitFile(t, w.workspace("api", "unmerged"), "unmerged.txt")
+	commitFile(t, w.workspace("api", "discarded"), "discarded.txt")
+
+	git(t, api, "merge", "--quiet", "--squash", "squashed")
+	git(t, api, "commit", "--quiet", "--message", "squashed")
+	git(t, api, "push", "--quiet", "origin", "main")
+
+	res := w.ok(api, "remove", "squashed", "unmerged")
+	wantContains(t, res.stderr, "api  removed  squashed, branch deleted")
+	wantContains(t, res.stderr, "api  removed  unmerged, branch kept (unmerged)")
+	wantEqual(t, hasBranch(api, "squashed"), false)
+	wantEqual(t, hasBranch(api, "unmerged"), true)
+
+	res = w.ok(api, "remove", "--delete-branches", "discarded")
+	wantContains(t, res.stderr, "api  removed  discarded, branch deleted")
+	wantEqual(t, hasBranch(api, "discarded"), false)
+}
+
+func TestRemoveDeletesPushedBranchAndKeepsBranchOnRequest(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "pushed")
+	w.ok(api, "create", "kept")
+	commitFile(t, w.workspace("api", "pushed"), "pushed.txt")
+	git(t, w.workspace("api", "pushed"), "push", "--quiet", "--set-upstream", "origin", "pushed")
+
+	res := w.ok(api, "remove", "pushed")
+	wantContains(t, res.stderr, "api  removed  pushed, branch deleted")
+
+	res = w.ok(api, "remove", "--keep-branches", "kept")
+	wantContains(t, res.stderr, "api  removed  kept, branch kept")
+	wantEqual(t, hasBranch(api, "kept"), true)
+}
+
+func TestRemoveWithoutRemoteComparesWithCurrentBranch(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+
+	for _, branch := range []string{"unchanged", "merged", "squashed", "unmerged"} {
+		w.ok(local, "create", branch)
+	}
+
+	for _, branch := range []string{"merged", "squashed", "unmerged"} {
+		commitFile(t, w.workspace("local", branch), branch+".txt")
+	}
+
+	git(t, local, "merge", "--quiet", "merged")
+	git(t, local, "merge", "--quiet", "--squash", "squashed")
+	git(t, local, "commit", "--quiet", "--message", "squashed")
+
+	res := w.ok(local, "remove", "unchanged", "merged", "squashed", "unmerged")
+
+	wantContains(t, res.stderr, "local  removed  unchanged, branch deleted")
+	wantContains(t, res.stderr, "local  removed  merged, branch deleted")
+	wantContains(t, res.stderr, "local  removed  squashed, branch deleted")
+	wantContains(t, res.stderr, "local  removed  unmerged, branch kept (unmerged)")
+	wantEqual(t, hasBranch(local, "squashed"), false)
+	wantEqual(t, hasBranch(local, "unmerged"), true)
+}
+
+func TestRemoveWithoutRemoteComparesWithConfiguredBase(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	w.ok(local, "create", "x")
+	w.setBase("local", local, "main")
+	commitFile(t, w.workspace("local", "x"), "x.txt")
+	git(t, local, "switch", "--quiet", "--create", "other")
+	git(t, local, "merge", "--quiet", "x")
+
+	res := w.ok(local, "remove", "x")
+
+	wantContains(t, res.stderr, "local  removed  x, branch kept (unmerged)")
+	wantEqual(t, hasBranch(local, "x"), true)
+}
+
+func TestRemoveWithoutRemoteKeepsBranchWhenHeadIsDetached(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	w.ok(local, "create", "x")
+	git(t, local, "switch", "--quiet", "--detach")
+
+	res := w.ok(local, "remove", "x")
+
+	wantContains(t, res.stderr, "local  removed  x, branch kept (unmerged)")
+	wantEqual(t, hasBranch(local, "x"), true)
+}
+
+func TestRemoveChecksEveryWorkspaceBeforeItRemoves(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "x")
+
+	res := w.fails(1, api, "remove", "x", "missing")
+	wantContains(t, res.stderr, `the workspace "missing" of project "api" does not exist`)
+	wantEqual(t, exists(w.workspace("api", "x")), true)
+
+	res = w.fails(1, w.workspace("api", "x"), "remove", "--force", "x")
+	wantContains(t, res.stderr, "the current directory is inside the workspace")
+	wantEqual(t, exists(w.workspace("api", "x")), true)
+}
+
+func TestRemoveGroupWorkspace(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group("checkout", api, web)
+	writeFile(t, filepath.Join(w.config, "projects", "checkout", "files", "AGENTS.md"), "notes\n", 0o644)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	dir := w.workspace("checkout", "x")
+	writeFile(t, filepath.Join(dir, "notes.txt"), "mine\n", 0o644)
+
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "contains files that soto did not create (notes.txt)")
+	wantEqual(t, exists(filepath.Join(dir, "api")), true)
+
+	if err := os.Remove(filepath.Join(dir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	res = w.ok(w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "api  removed  x, branch deleted")
+	wantContains(t, res.stderr, "web  removed  x, branch deleted")
+	wantEqual(t, exists(w.workspace("checkout")), false)
+	wantEqual(t, exists(filepath.Join(w.config, "projects", "checkout", "files", "AGENTS.md")), true)
+}
+
+func TestRemoveForceDiscardsOtherFilesButNotLinkedFiles(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.group("checkout", api)
+	linked := filepath.Join(w.config, "projects", "checkout", "files", "docs", "guide.md")
+	writeFile(t, linked, "guide\n", 0o644)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	writeFile(t, w.workspace("checkout", "x", "notes.txt"), "mine\n", 0o644)
+
+	w.ok(w.home, "remove", "-p", "checkout", "--force", "x")
+
+	wantEqual(t, exists(w.workspace("checkout", "x")), false)
+	wantEqual(t, readFile(t, linked), "guide\n")
+}
+
+func TestRemoveKeepsBranchesOfMemberOnAnotherBranch(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group("checkout", api, web)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	moved := w.workspace("checkout", "x", "api")
+	git(t, moved, "switch", "--quiet", "--create", "moved")
+
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, `is on branch "moved"; pass --force to remove it`)
+	wantEqual(t, exists(moved), true)
+
+	res = w.ok(w.home, "remove", "-p", "checkout", "--force", "--delete-branches", "x")
+	wantContains(t, res.stderr, `api  removed  worktree on branch "moved"`)
+	wantContains(t, res.stderr, "web  removed  x, branch deleted")
+	wantEqual(t, hasBranch(api, "moved"), true)
+	wantEqual(t, hasBranch(api, "x"), true)
+	wantEqual(t, hasBranch(web, "x"), false)
+}
+
+func TestRemoveContinuesAfterFailureAndSecondRunCompletes(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group("checkout", api, web)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	locked := w.workspace("checkout", "x", "api")
+	git(t, api, "worktree", "lock", locked)
+
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "api  failed")
+	wantContains(t, res.stderr, "web  removed  x, branch deleted")
+	wantEqual(t, exists(locked), true)
+	wantEqual(t, hasBranch(api, "x"), true)
+
+	git(t, api, "worktree", "unlock", locked)
+
+	res = w.ok(w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "api  removed  x, branch deleted")
+	wantEqual(t, exists(w.workspace("checkout", "x")), false)
+}
+
+func TestRemoveNeverDeletesBaseBranch(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	git(t, api, "switch", "--quiet", "--detach")
+	w.ok(api, "create", "main")
+
+	res := w.ok(api, "remove", "--delete-branches", "main")
+
+	wantContains(t, res.stderr, "api  removed  main, branch kept (base branch)")
+	wantEqual(t, hasBranch(api, "main"), true)
+}
