@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jcyamacho/soto/internal/git"
 )
@@ -10,7 +11,7 @@ import (
 var (
 	// ErrNoProject reports that neither the option nor the current directory
 	// selects a project.
-	ErrNoProject = errors.New("no project selected")
+	ErrNoProject = errors.New("the current directory is not inside a workspace or a registered repository")
 	// ErrNotRepository reports a directory that is not inside a Git
 	// repository.
 	ErrNotRepository = git.ErrNotRepository
@@ -53,6 +54,41 @@ type MissingWorktreeError struct {
 
 func (e *MissingWorktreeError) Error() string { return "no worktree at " + e.Dir }
 
+// DeletedDirError reports a worktree that Git still lists although its directory
+// was deleted. Pruning the worktrees of the repository removes it from the list.
+type DeletedDirError struct {
+	// Dir is the deleted directory.
+	Dir string
+	// RepoPath is the main worktree of the repository.
+	RepoPath string
+}
+
+func (e *DeletedDirError) Error() string { return deletedDirText(e.Dir) }
+
+// AmbiguousRemoteError reports a repository whose remotes do not show which one
+// soto must use.
+type AmbiguousRemoteError struct {
+	Remotes []string
+	// File is the configuration file that can set the remote.
+	File string
+}
+
+func (e *AmbiguousRemoteError) Error() string {
+	return fmt.Sprintf("cannot choose a remote: none of the remotes %s is named %s", strings.Join(e.Remotes, ", "), defaultRemote)
+}
+
+// SetupError reports a setup script that failed. The worktree stays, and create
+// runs the script again only with SetupAllWorktrees.
+type SetupError struct {
+	ProjectID string
+	Branch    string
+	Err       error
+}
+
+func (e *SetupError) Error() string { return e.Err.Error() }
+
+func (e *SetupError) Unwrap() error { return e.Err }
+
 // BaseError reports that create has no commit to start a new branch from.
 type BaseError struct {
 	Reason string
@@ -62,14 +98,76 @@ type BaseError struct {
 
 func (e *BaseError) Error() string { return e.Reason }
 
+// ForceReason says why remove needs RemoveOptions.Force.
+type ForceReason int
+
+const (
+	// ForceOtherBranch is a worktree that is not on the branch of the
+	// workspace.
+	ForceOtherBranch ForceReason = iota + 1
+	// ForceDeletedDir is a worktree that Git still lists although its directory
+	// was deleted.
+	ForceDeletedDir
+	// ForceUnreadable is a worktree that Git cannot read, so soto does not know
+	// what would be lost.
+	ForceUnreadable
+	// ForceDirty is a worktree with uncommitted changes or untracked files.
+	ForceDirty
+	// ForceSubmodules is a worktree with initialized submodules.
+	ForceSubmodules
+	// ForceForeignFiles is the directory of a group workspace with files that
+	// soto did not create.
+	ForceForeignFiles
+)
+
 // ForceError reports a failed check of remove that RemoveOptions.Force skips.
 type ForceError struct {
-	Reason string
-	// Discards is true when the removal would discard changes or files.
-	Discards bool
+	Reason ForceReason
+	// Dir is the directory of the worktree or of the group workspace.
+	Dir string
+	// Branch is the branch of the worktree for ForceOtherBranch. It is empty
+	// when HEAD is detached.
+	Branch string
+	// Files are the names of the files for ForceForeignFiles.
+	Files []string
+	// Err is the reason why Git cannot read the worktree for ForceUnreadable.
+	Err error
 }
 
-func (e *ForceError) Error() string { return e.Reason }
+func (e *ForceError) Error() string {
+	switch e.Reason {
+	case ForceOtherBranch:
+		return fmt.Sprintf("the worktree %s is on %s", e.Dir, checkoutText(e.Branch))
+	case ForceDeletedDir:
+		return deletedDirText(e.Dir)
+	case ForceUnreadable:
+		return fmt.Sprintf("cannot read the worktree %s: %v", e.Dir, e.Err)
+	case ForceDirty:
+		return fmt.Sprintf("the worktree %s has uncommitted changes or untracked files", e.Dir)
+	case ForceSubmodules:
+		return fmt.Sprintf("the worktree %s contains initialized submodules, whose unpushed commits would be lost", e.Dir)
+	case ForceForeignFiles:
+		return fmt.Sprintf("%s contains files that soto did not create (%s)", e.Dir, strings.Join(e.Files, ", "))
+	}
+
+	return fmt.Sprintf("%s cannot be removed", e.Dir)
+}
+
+func (e *ForceError) Unwrap() error { return e.Err }
+
+func deletedDirText(dir string) string {
+	return fmt.Sprintf("the worktree %s is registered in Git but its directory is missing", dir)
+}
+
+// checkoutText names what is checked out in a worktree. The branch is empty when
+// HEAD is detached.
+func checkoutText(branch string) string {
+	if branch == "" {
+		return "a detached HEAD"
+	}
+
+	return fmt.Sprintf("branch %q", branch)
+}
 
 // RegisterError reports a repository that soto cannot register under the name
 // of its directory. Another id can work.

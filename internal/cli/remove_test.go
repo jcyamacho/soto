@@ -136,6 +136,35 @@ func TestRemoveChecksEveryWorkspaceBeforeItRemoves(t *testing.T) {
 	wantEqual(t, exists(w.workspace("api", "x")), true)
 }
 
+func TestRemoveReportsRepositoryThatGitCannotReadWithOtherFailedChecks(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "x")
+
+	breakRepository(t, api)
+
+	res := w.fails(1, w.home, "remove", "-p", "api", "missing", "x")
+
+	wantContains(t, res.stderr, `the workspace "missing" of project "api" does not exist`)
+	wantContains(t, res.stderr, "soto: x: cannot read the repository "+api+": ")
+	wantEqual(t, exists(w.workspace("api", "x")), true)
+}
+
+func TestRemoveRequiresForceForWorktreeThatGitCannotRead(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "x")
+	breakWorktree(t, w.workspace("api", "x"))
+
+	res := w.fails(1, api, "remove", "x")
+	wantContains(t, res.stderr, "soto: x: cannot read the worktree "+w.workspace("api", "x")+": ")
+	wantContains(t, res.stderr, "; pass --force to remove it without this check")
+	wantEqual(t, exists(w.workspace("api", "x")), true)
+
+	w.ok(api, "remove", "--force", "x")
+	wantEqual(t, exists(w.workspace("api", "x")), false)
+}
+
 func TestRemoveGroupWorkspace(t *testing.T) {
 	w := newWorld(t)
 	api, web := w.repo("api"), w.repo("web")

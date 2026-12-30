@@ -67,9 +67,10 @@ Two branches of one project can map to the same directory name, for example
 - `soto switch` and `soto remove` compute the directory from the branch name,
   then read the branch of the worktree from Git. If Git reports another
   branch, the command treats the workspace as not found.
-- `soto list` shows a worktree only when the name of its directory matches the
-  branch that Git reports. A worktree that the user moved to another branch
-  with `git switch` is therefore absent from the list.
+- `soto list` shows a workspace only when the name of its directory matches the
+  branch that Git reports for at least one of its worktrees. The workspace of a
+  repository project is therefore absent from the list after the user moves its
+  worktree to another branch with `git switch`.
 
 ## How soto selects the project
 

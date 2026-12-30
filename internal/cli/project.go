@@ -3,22 +3,15 @@ package cli
 import (
 	"cmp"
 	"context"
-	_ "embed"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/jcyamacho/soto/internal/config"
+	"github.com/jcyamacho/soto/internal/workspace"
 )
-
-//go:embed setup.sh
-var setupTemplate []byte
 
 func (a *app) projectCommand() *cobra.Command {
 	cmd := &cobra.Command{
@@ -133,57 +126,74 @@ func (a *app) projectListCommand() *cobra.Command {
 		Use:   "list",
 		Short: "List the registered projects",
 		Args:  checkArgs(cobra.NoArgs),
-		RunE:  func(*cobra.Command, []string) error { return a.listProjects() },
+		RunE:  func(cmd *cobra.Command, _ []string) error { return a.listProjects(cmd.Context()) },
 	}
 }
 
-func (a *app) listProjects() error {
+func (a *app) listProjects(ctx context.Context) error {
 	projects, err := a.projects()
 	if err != nil {
 		return err
 	}
 
+	statuses := a.workspaces.ProjectStatuses(ctx, projects)
+
+	// After an interruption, the table would show projects as unusable.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	rows := [][]string{{"PROJECT", "FORM", "SOURCE", "STATE"}}
 
-	for _, p := range projects.Valid {
-		rows = append(rows, projectRow(p))
+	for _, status := range statuses {
+		form, source := projectSource(status)
+		rows = append(rows, []string{status.ID, form, source, projectStateText(status.State)})
 	}
-
-	for _, p := range projects.Invalid {
-		rows = append(rows, []string{p.ID, "-", "-", "invalid"})
-	}
-
-	slices.SortFunc(rows[1:], func(a, b []string) int { return cmp.Compare(a[0], b[0]) })
 
 	if err := writeTable(a.env.Stdout, rows); err != nil {
 		return err
 	}
 
-	for _, invalid := range projects.Invalid {
-		logf(a.env.Stderr, "soto: %v", invalid)
+	for _, status := range statuses {
+		if status.Err != nil {
+			logf(a.env.Stderr, "soto: %v", status.Err)
+		}
 	}
 
 	return nil
 }
 
-// projectRow returns the row of a valid project in the project list.
-func projectRow(p config.Project) []string {
-	repo, ok := p.Repository()
-	if !ok {
-		ids := make([]string, 0, len(p.Repos))
-		for _, member := range p.Repos {
-			ids = append(ids, member.ID)
-		}
-
-		return []string{p.ID, "group", strings.Join(ids, ","), "ok"}
+// projectSource returns the columns FORM and SOURCE of the project list.
+func projectSource(status workspace.ProjectStatus) (form, source string) {
+	if status.State == workspace.ProjectInvalid {
+		return "-", "-"
 	}
 
-	state := "ok"
-	if _, err := os.Stat(repo.Path); err != nil {
-		state = "missing"
+	if repo, ok := status.Project.Repository(); ok {
+		return "repository", repo.Path
 	}
 
-	return []string{p.ID, "repository", repo.Path, state}
+	ids := make([]string, 0, len(status.Project.Repos))
+	for _, member := range status.Project.Repos {
+		ids = append(ids, member.ID)
+	}
+
+	return "group", strings.Join(ids, ",")
+}
+
+func projectStateText(state workspace.ProjectState) string {
+	switch state {
+	case workspace.ProjectOK:
+		return "ok"
+	case workspace.ProjectMissing:
+		return "missing"
+	case workspace.ProjectUnusable:
+		return "unusable"
+	case workspace.ProjectInvalid:
+		return "invalid"
+	}
+
+	return "unknown"
 }
 
 type projectSetupOptions struct {
@@ -222,15 +232,11 @@ func (a *app) editSetup(ctx context.Context, opts projectSetupOptions) error {
 		return fmt.Errorf("project %q is a group project, and only a repository project has a setup script", p.ID)
 	}
 
-	script := repo.SetupScript()
-
-	if _, err := os.Stat(script); errors.Is(err, fs.ErrNotExist) {
-		if err := os.WriteFile(script, setupTemplate, 0o755); err != nil {
-			return err
-		}
+	if err := workspace.AddSetupScript(repo); err != nil {
+		return err
 	}
 
-	return a.edit(ctx, script)
+	return a.edit(ctx, repo.SetupScript())
 }
 
 func (a *app) edit(ctx context.Context, file string) error {

@@ -267,6 +267,23 @@ func (w *world) group(repos ...string) {
 	w.ok(w.home, args...)
 }
 
+// breakRepository makes git refuse the repository at dir.
+func breakRepository(t *testing.T, dir string) {
+	t.Helper()
+
+	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// breakWorktree makes git unable to read the changes of the worktree at dir.
+func breakWorktree(t *testing.T, dir string) {
+	t.Helper()
+
+	index := git(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	writeFile(t, index, "broken", 0o644)
+}
+
 // workspace returns the path of a workspace directory or of a file in it.
 func (w *world) workspace(elem ...string) string {
 	return filepath.Join(append([]string{w.root}, elem...)...)

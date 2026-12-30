@@ -86,7 +86,9 @@ func (r report) LinkSkipped(link, target string) {
 func (r report) LinksFailed(err error) { logf(r.w, "soto: %v", err) }
 
 // SetupFailed implements workspace.CreateReporter.
-func (r report) SetupFailed(repoID string, err error) { r.line(repoID, "setup-failed", err.Error()) }
+func (r report) SetupFailed(repoID string, err error) {
+	r.line(repoID, "setup-failed", withHint(err))
+}
 
 // Removed implements workspace.RemoveReporter.
 func (r report) Removed(result workspace.RemoveResult) {
@@ -106,6 +108,8 @@ func removalDetail(result workspace.RemoveResult) string {
 	switch result.Outcome {
 	case workspace.BranchDeleted:
 		return result.Branch + ", branch deleted"
+	case workspace.BranchKept:
+		return result.Branch + ", branch kept"
 	case workspace.BranchUnmerged:
 		return result.Branch + ", branch kept (unmerged)"
 	case workspace.BranchIsBase:
@@ -118,9 +122,9 @@ func removalDetail(result workspace.RemoveResult) string {
 		}
 
 		return fmt.Sprintf("worktree on branch %q", result.Branch)
-	default:
-		return result.Branch + ", branch kept"
 	}
+
+	return result.Branch
 }
 
 // executed reports the result of the command of exec in one repository.
@@ -140,13 +144,13 @@ func printError(w io.Writer, err error) {
 	for _, failed := range split(err) {
 		check, ok := errors.AsType[*workspace.CheckError](failed)
 		if !ok {
-			logf(w, "soto: %v%s", failed, hint(failed))
+			logf(w, "soto: %s", withHint(failed))
 
 			continue
 		}
 
 		for _, reason := range split(check.Err) {
-			logf(w, "soto: %s: %v%s", check.Subject, reason, hint(reason))
+			logf(w, "soto: %s: %s", check.Subject, withHint(reason))
 		}
 	}
 }
@@ -165,40 +169,4 @@ func split(err error) []error {
 	}
 
 	return errs
-}
-
-// hint returns the text that tells the user which option or command gets past
-// a failure. It follows the error message, and is empty when there is none.
-func hint(err error) string {
-	if forced, ok := errors.AsType[*workspace.ForceError](err); ok {
-		if forced.Discards {
-			return "; pass --force to discard them"
-		}
-
-		return "; pass --force to remove it"
-	}
-
-	if missing, ok := errors.AsType[*workspace.MissingWorktreeError](err); ok {
-		return fmt.Sprintf("; complete the workspace with: soto create -p %s %s", missing.ProjectID, missing.Branch)
-	}
-
-	if base, ok := errors.AsType[*workspace.BaseError](err); ok {
-		return fmt.Sprintf("; set base in %s or pass --base", base.File)
-	}
-
-	if errors.Is(err, workspace.ErrOutsideWorkspace) {
-		return "; pass the branch"
-	}
-
-	return ""
-}
-
-// suggestCreate adds the create command to the error of a missing workspace.
-func suggestCreate(err error) error {
-	missing, ok := errors.AsType[*workspace.NotFoundError](err)
-	if !ok {
-		return err
-	}
-
-	return fmt.Errorf("%w; create it with: soto create -p %s %s", err, missing.ProjectID, missing.Branch)
 }

@@ -50,7 +50,7 @@ func TestDestinationCheck(t *testing.T) {
 	}{
 		{name: "free", dest: destination{free: true}},
 		{name: "worktree of the branch", dest: destination{onBranch: here, atDir: here, exists: true}, want: true},
-		{name: "worktree without directory", dest: destination{onBranch: here, atDir: here, free: true}, wantErr: "git -C /code/api worktree prune"},
+		{name: "worktree without directory", dest: destination{onBranch: here, atDir: here, free: true}, wantErr: "its directory is missing"},
 		{name: "branch elsewhere", dest: destination{onBranch: elsewhere, free: true}, wantErr: `branch "x" is checked out in /other`},
 		{name: "other branch", dest: destination{atDir: &git.Worktree{Path: dir, Branch: "y"}, exists: true}, wantErr: `is used by branch "y"`},
 		{name: "detached HEAD", dest: destination{atDir: &git.Worktree{Path: dir}, exists: true}, wantErr: "detached HEAD"},

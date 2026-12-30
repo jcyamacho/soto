@@ -57,3 +57,39 @@ func TestListShowsWorkspaceWithDeletedWorktreeDirectoryAsIncomplete(t *testing.T
 
 	wantContains(t, strings.Join(strings.Fields(res.stdout), " "), "checkout x incomplete")
 }
+
+func TestListShowsWorkspaceWithMemberOnAnotherBranchAsIncomplete(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group(api, web)
+
+	for _, member := range []string{"api", "web"} {
+		w.ok(w.home, "create", "-p", "checkout", "without-"+member)
+		git(t, w.workspace("checkout", "without-"+member, member), "switch", "--quiet", "--create", "moved-"+member)
+	}
+
+	res := w.ok(w.home, "list")
+
+	table := strings.Join(strings.Fields(res.stdout), " ")
+	wantContains(t, table, "checkout without-api incomplete")
+	wantContains(t, table, "checkout without-web incomplete")
+}
+
+func TestListShowsOtherWorkspacesWhenGitCannotReadSome(t *testing.T) {
+	w := newWorld(t)
+	api, lib, web := w.repo("api"), w.repo("lib"), w.repo("web")
+	for _, repo := range []string{api, lib, web} {
+		w.ok(repo, "create", "x")
+	}
+
+	breakRepository(t, api)
+	breakWorktree(t, w.workspace("web", "x"))
+
+	res := w.fails(1, w.home, "list")
+
+	table := strings.Join(strings.Fields(res.stdout), " ")
+	wantContains(t, table, "lib x clean")
+	wantContains(t, table, "web x unreadable")
+	wantContains(t, res.stderr, `soto: project "api": cannot read the repository `+api+": ")
+	wantContains(t, res.stderr, "soto: cannot read the worktree "+w.workspace("web", "x")+": ")
+}

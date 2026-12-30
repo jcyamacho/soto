@@ -117,7 +117,7 @@ The first line of the script names the interpreter:
 
 ```sh
 #!/bin/sh
-ln -s "$SOTO_SOURCE/.env" .env
+[ -e .env ] || ln -s "$SOTO_SOURCE/.env" .env
 npm ci
 ```
 
@@ -148,8 +148,10 @@ More rules:
   time soto kills the script.
 - If the file exists and is not executable, soto does not run it and reports
   `setup-failed` for that repository.
-- The script runs only for a worktree that soto creates in the same run. It
-  does not run again for a worktree that exists.
+- `soto create` runs the script only in a worktree that it creates in the same
+  run. With `--setup`, it runs the script also in a worktree that exists, for
+  example after the script failed or changed. Write each step so that it also
+  works in a worktree that is already set up.
 - A group project has no setup script of its own. soto runs the script of each
   member, one after another, in the order of `members`.
 
@@ -157,7 +159,8 @@ soto runs setup scripts only from the config directory. soto never runs a
 script that comes from a repository on its own, so pulling or cloning code
 cannot change what soto executes.
 
-`soto project setup` creates the script from a template and opens it in an
+`soto project setup` creates the script from a template with common steps, such
+as linking ignored files and installing dependencies, and opens it in an
 editor.
 
 ## Linked files of a group project

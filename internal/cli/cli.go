@@ -241,12 +241,7 @@ func (a *app) project(ctx context.Context, id string) (config.Project, error) {
 		return config.Project{}, err
 	}
 
-	p, err := a.workspaces.SelectProject(ctx, projects, id, a.env.Dir)
-	if errors.Is(err, workspace.ErrNoProject) {
-		return config.Project{}, errors.New("the current directory is not inside a workspace or a registered repository; pass -p <project>")
-	}
-
-	return p, err
+	return a.workspaces.SelectProject(ctx, projects, id, a.env.Dir)
 }
 
 // projectOrAll returns the project of the option -p, or every valid project

@@ -30,19 +30,6 @@ func (m Manager) repo(dir string) git.Repo {
 	return git.Repo{Dir: dir, Environ: m.Environ}
 }
 
-// State is the condition of the worktrees of a workspace.
-type State string
-
-const (
-	// StateClean is a workspace without changes.
-	StateClean State = "clean"
-	// StateDirty is a workspace with uncommitted changes or untracked files.
-	StateDirty State = "dirty"
-	// StateIncomplete is a workspace without a worktree of every repository on
-	// its branch.
-	StateIncomplete State = "incomplete"
-)
-
 // Workspace is one branch of one project on disk.
 type Workspace struct {
 	Project config.Project
@@ -52,39 +39,33 @@ type Workspace struct {
 	Members []Member
 }
 
+// WorktreeState is what Git and the disk have at the place of a member.
+type WorktreeState int
+
+const (
+	// WorktreeAbsent is a place where Git lists no worktree.
+	WorktreeAbsent WorktreeState = iota + 1
+	// WorktreeDeleted is a worktree that Git still lists although its directory
+	// was deleted. Git lists a worktree until it is pruned.
+	WorktreeDeleted
+	// WorktreePresent is a worktree that Git lists and that is on disk.
+	WorktreePresent
+)
+
 // Member is the place of one repository in a workspace.
 type Member struct {
 	Repo config.Repository
 	// Dir is where the worktree of the repository belongs.
 	Dir string
-	// Worktree reports whether a worktree of the repository is at Dir.
-	Worktree bool
-	// Branch is the branch of that worktree. It is empty when HEAD is
-	// detached.
+	// Worktree is the state of the worktree of the repository at Dir.
+	Worktree WorktreeState
+	// Branch is the branch of that worktree. It is empty when HEAD is detached
+	// or when Git lists no worktree.
 	Branch string
 }
 
 func (m Member) on(branch string) bool {
-	return m.Worktree && m.Branch == branch
-}
-
-// dirMissing reports whether Git still lists the worktree although its
-// directory was deleted. Git lists a worktree until it is pruned.
-func (m Member) dirMissing() bool {
-	return m.Worktree && !isDir(m.Dir)
-}
-
-// checkout describes what is checked out in the worktree.
-func (m Member) checkout() string {
-	if m.Branch == "" {
-		return "a detached HEAD"
-	}
-
-	return fmt.Sprintf("branch %q", m.Branch)
-}
-
-func deletedDirError(dir string, repo config.Repository) error {
-	return fmt.Errorf("the worktree %s is registered in Git but its directory is missing; run: git -C %s worktree prune", dir, repo.Path)
+	return m.Worktree != WorktreeAbsent && m.Branch == branch
 }
 
 // dirName is the directory name of a branch inside the workspaces of a
@@ -163,7 +144,7 @@ func (s *scanner) repoWorktrees(ctx context.Context, repo config.Repository) (ma
 	if _, err := os.Stat(repo.Path); !errors.Is(err, fs.ErrNotExist) {
 		worktrees, err := s.manager.repo(repo.Path).Worktrees(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("cannot read the repository %s: %w", repo.Path, err)
 		}
 
 		for _, worktree := range worktrees {
@@ -185,17 +166,29 @@ func (s *scanner) members(ctx context.Context, p config.Project, dir string) ([]
 			return nil, err
 		}
 
-		member := Member{Repo: repo, Dir: memberDir(p, dir, repo)}
+		place := memberDir(p, dir, repo)
+		worktree, listed := worktrees[canonical(place)]
 
-		if worktree, ok := worktrees[canonical(member.Dir)]; ok {
-			member.Worktree = true
-			member.Branch = worktree.Branch
-		}
-
-		members = append(members, member)
+		members = append(members, Member{
+			Repo:     repo,
+			Dir:      place,
+			Worktree: worktreeState(listed, isDir(place)),
+			Branch:   worktree.Branch,
+		})
 	}
 
 	return members, nil
+}
+
+func worktreeState(listed, onDisk bool) WorktreeState {
+	switch {
+	case !listed:
+		return WorktreeAbsent
+	case !onDisk:
+		return WorktreeDeleted
+	}
+
+	return WorktreePresent
 }
 
 // Find looks for the workspace of a branch at the directory that the layout
@@ -221,52 +214,72 @@ func (m Manager) Find(ctx context.Context, p config.Project, branch string) (Wor
 	return ws, nil
 }
 
-// List returns the workspaces of the projects, sorted by project and
-// then by branch. It reads the branch of each workspace from Git and ignores
-// directories that are not workspaces.
+// List returns the workspaces of the projects, sorted by project and then by
+// branch. It reads the branch of each workspace from Git and ignores directories
+// that are not workspaces. The error joins one error for each project that List
+// cannot read. The workspaces of the other projects are returned also then.
 func (m Manager) List(ctx context.Context, projects []config.Project) ([]Workspace, error) {
 	var workspaces []Workspace
+	var errs []error
+
 	scan := m.newScanner()
 
 	for _, p := range projects {
-		entries, err := os.ReadDir(p.WorkspacesDir())
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
+		found, err := scan.workspaces(ctx, p)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("project %q: %w", p.ID, err))
+
+			continue
 		}
 
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-
-			dir := filepath.Join(p.WorkspacesDir(), entry.Name())
-
-			members, err := scan.members(ctx, p, dir)
-			if err != nil {
-				return nil, err
-			}
-
-			// Find computes the directory from the branch name, so a worktree
-			// in a directory with another name is not a workspace.
-			branch := firstBranch(members)
-			if branch == "" || dirName(branch) != entry.Name() {
-				continue
-			}
-
-			workspaces = append(workspaces, Workspace{Project: p, Branch: branch, Dir: dir, Members: members})
-		}
+		workspaces = append(workspaces, found...)
 	}
 
 	slices.SortFunc(workspaces, func(a, b Workspace) int {
 		return cmp.Or(cmp.Compare(a.Project.ID, b.Project.ID), cmp.Compare(a.Branch, b.Branch))
 	})
 
+	return workspaces, errors.Join(errs...)
+}
+
+func (s *scanner) workspaces(ctx context.Context, p config.Project) ([]Workspace, error) {
+	entries, err := os.ReadDir(p.WorkspacesDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+
+	var workspaces []Workspace
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		dir := filepath.Join(p.WorkspacesDir(), entry.Name())
+
+		members, err := s.members(ctx, p, dir)
+		if err != nil {
+			return nil, err
+		}
+
+		branch := workspaceBranch(members, entry.Name())
+		if branch == "" {
+			continue
+		}
+
+		workspaces = append(workspaces, Workspace{Project: p, Branch: branch, Dir: dir, Members: members})
+	}
+
 	return workspaces, nil
 }
 
-func firstBranch(members []Member) string {
+// workspaceBranch returns the branch of the workspace in the directory name, or
+// an empty string when the directory is not a workspace. Find computes the
+// directory from the branch, so only a worktree on a branch with that directory
+// name makes a workspace.
+func workspaceBranch(members []Member, name string) string {
 	for _, member := range members {
-		if member.Worktree && member.Branch != "" {
+		if member.Branch != "" && dirName(member.Branch) == name {
 			return member.Branch
 		}
 	}
@@ -274,10 +287,43 @@ func firstBranch(members []Member) string {
 	return ""
 }
 
-// State reads the condition of a workspace.
-func (m Manager) State(ctx context.Context, ws Workspace) (State, error) {
+// State is the condition of the worktrees of a workspace.
+type State int
+
+const (
+	// StateClean is a workspace without changes.
+	StateClean State = iota + 1
+	// StateDirty is a workspace with uncommitted changes or untracked files.
+	StateDirty
+	// StateIncomplete is a workspace without a worktree of every repository on
+	// its branch.
+	StateIncomplete
+	// StateUnreadable is a workspace with a worktree that Git cannot read.
+	StateUnreadable
+)
+
+// Status is a workspace together with its condition.
+type Status struct {
+	Workspace Workspace
+	State     State
+	// Err is the reason of StateUnreadable, or nil.
+	Err error
+}
+
+// Statuses reads the condition of every workspace, in the order of workspaces.
+func (m Manager) Statuses(ctx context.Context, workspaces []Workspace) []Status {
+	return mapParallel(workspaces, func(ws Workspace) Status {
+		state, err := m.state(ctx, ws)
+
+		return Status{Workspace: ws, State: state, Err: err}
+	})
+}
+
+// state reads the condition of a workspace. The error is the reason of
+// StateUnreadable.
+func (m Manager) state(ctx context.Context, ws Workspace) (State, error) {
 	for _, member := range ws.Members {
-		if !member.on(ws.Branch) || member.dirMissing() {
+		if member.Worktree != WorktreePresent || !member.on(ws.Branch) {
 			return StateIncomplete, nil
 		}
 	}
@@ -285,7 +331,7 @@ func (m Manager) State(ctx context.Context, ws Workspace) (State, error) {
 	for _, member := range ws.Members {
 		dirty, err := m.repo(member.Dir).IsDirty(ctx)
 		if err != nil {
-			return "", err
+			return StateUnreadable, fmt.Errorf("cannot read the worktree %s: %w", member.Dir, err)
 		}
 
 		if dirty {

@@ -60,3 +60,17 @@ func TestSwitchPicker(t *testing.T) {
 	res = w.fails(1, w.home, "switch")
 	wantEqual(t, res.stdout+res.stderr, "")
 }
+
+func TestSwitchPickerOffersOtherWorkspacesWhenGitCannotReadRepository(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.ok(api, "create", "x")
+	w.ok(web, "create", "y")
+	breakRepository(t, api)
+
+	w.pick = func(context.Context, []string) (int, error) { return 0, nil }
+	res := w.ok(w.home, "switch")
+
+	wantEqual(t, res.stdout, w.workspace("web", "y")+"\n")
+	wantContains(t, res.stderr, `soto: project "api": cannot read the repository `+api)
+}

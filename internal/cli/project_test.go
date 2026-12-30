@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,28 @@ func TestProjectAddAndList(t *testing.T) {
 	// A command that needs the invalid project names the file and the rule.
 	res = w.fails(1, w.home, "list", "-p", "broken")
 	wantContains(t, res.stderr, "broken/project.toml")
+}
+
+func TestProjectListShowsRepositoryThatSotoCannotUse(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "project", "add")
+	breakRepository(t, api)
+
+	// For a path below a file, the system reports another reason than for a path
+	// that does not exist.
+	file := filepath.Join(w.home, "file")
+	writeFile(t, file, "", 0o644)
+	below := filepath.Join(file, "repo")
+	writeFile(t, filepath.Join(w.config, "projects", "below", "project.toml"), fmt.Sprintf("path = %q\n", below), 0o644)
+
+	res := w.ok(w.home, "project", "list")
+
+	table := strings.Join(strings.Fields(res.stdout), " ")
+	wantContains(t, table, "api repository "+api+" unusable")
+	wantContains(t, table, "below repository "+below+" unusable")
+	wantContains(t, res.stderr, `soto: project "api": path `+api+" is not a Git repository that soto can use: ")
+	wantContains(t, res.stderr, `soto: project "below": `)
 }
 
 func TestProjectSetupCreatesScriptFromTemplate(t *testing.T) {

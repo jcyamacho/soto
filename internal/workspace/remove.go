@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/jcyamacho/soto/internal/config"
 	"github.com/jcyamacho/soto/internal/git"
@@ -67,7 +66,9 @@ func (m Manager) PlanRemove(ctx context.Context, p config.Project, branches []st
 			continue
 		}
 		if err != nil {
-			return nil, err
+			errs = append(errs, &CheckError{Subject: branch, Err: err})
+
+			continue
 		}
 
 		item, err := m.checkRemoval(ctx, ws, cwd, opts.Force)
@@ -108,20 +109,20 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, for
 	}
 
 	for _, member := range ws.Members {
-		if !member.Worktree {
+		// With force, soto removes a worktree whatever it contains, also when Git
+		// cannot read it.
+		if force || member.Worktree == WorktreeAbsent {
 			continue
 		}
 
-		state, err := m.inspectWorktree(ctx, member)
+		content, err := m.inspectWorktree(ctx, member)
 		if err != nil {
 			errs = append(errs, err)
 
 			continue
 		}
 
-		if !force {
-			errs = append(errs, state.check(ws.Branch))
-		}
+		errs = append(errs, content.check(member, ws.Branch))
 	}
 
 	var links []string
@@ -133,10 +134,7 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, for
 		}
 
 		if len(content.foreign) > 0 && !force {
-			errs = append(errs, &ForceError{
-				Reason:   fmt.Sprintf("%s contains files that soto did not create (%s)", ws.Dir, strings.Join(content.foreign, ", ")),
-				Discards: true,
-			})
+			errs = append(errs, &ForceError{Reason: ForceForeignFiles, Dir: ws.Dir, Files: content.foreign})
 		}
 
 		links = content.links
@@ -149,63 +147,71 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, for
 	return removal{ws: ws, links: links}, nil
 }
 
-// worktreeState is what would be lost with the worktree of a member.
-type worktreeState struct {
-	member Member
-	// dirMissing is true when the directory was deleted. The other fields are
-	// then unknown.
-	dirMissing bool
+// worktreeContent is what would be lost with the worktree of a member. It is
+// empty when the directory of the worktree was deleted.
+type worktreeContent struct {
 	dirty      bool
 	submodules bool
+	// unreadable is the reason why Git cannot read the worktree, or nil. The
+	// other fields are then unknown.
+	unreadable error
 }
 
-func (m Manager) inspectWorktree(ctx context.Context, member Member) (worktreeState, error) {
-	if member.dirMissing() {
-		return worktreeState{member: member, dirMissing: true}, nil
+func (m Manager) inspectWorktree(ctx context.Context, member Member) (worktreeContent, error) {
+	if member.Worktree == WorktreeDeleted {
+		return worktreeContent{}, nil
 	}
 
-	worktree := m.repo(member.Dir)
+	content, err := readWorktree(ctx, m.repo(member.Dir))
 
+	// An interruption says nothing about the worktree.
+	if err != nil && ctx.Err() == nil {
+		return worktreeContent{unreadable: err}, nil
+	}
+
+	return content, err
+}
+
+func readWorktree(ctx context.Context, worktree git.Repo) (worktreeContent, error) {
 	dirty, err := worktree.IsDirty(ctx)
 	if err != nil {
-		return worktreeState{}, err
+		return worktreeContent{}, err
 	}
 
 	submodules, err := worktree.HasSubmodules(ctx)
 	if err != nil {
-		return worktreeState{}, err
+		return worktreeContent{}, err
 	}
 
-	return worktreeState{member: member, dirty: dirty, submodules: submodules}, nil
+	return worktreeContent{dirty: dirty, submodules: submodules}, nil
 }
 
 // check returns an error that joins a ForceError for every reason why remove
-// needs RemoveOptions.Force for the worktree. branch is the branch of the
-// workspace.
-func (s worktreeState) check(branch string) error {
+// needs RemoveOptions.Force for the worktree of member. branch is the branch of
+// the workspace.
+func (c worktreeContent) check(member Member, branch string) error {
 	var errs []error
 
-	dir := s.member.Dir
-
-	if !s.member.on(branch) {
-		errs = append(errs, &ForceError{Reason: fmt.Sprintf("the worktree %s is on %s", dir, s.member.checkout())})
+	if !member.on(branch) {
+		errs = append(errs, &ForceError{Reason: ForceOtherBranch, Dir: member.Dir, Branch: member.Branch})
 	}
 
 	// Without the directory, soto cannot check for submodules, and Git would
 	// delete their repositories.
-	if s.dirMissing {
-		errs = append(errs, &ForceError{Reason: fmt.Sprintf("the worktree %s is registered in Git but its directory is missing", dir)})
+	if member.Worktree == WorktreeDeleted {
+		errs = append(errs, &ForceError{Reason: ForceDeletedDir, Dir: member.Dir})
 	}
 
-	if s.dirty {
-		errs = append(errs, &ForceError{
-			Reason:   fmt.Sprintf("the worktree %s has uncommitted changes or untracked files", dir),
-			Discards: true,
-		})
+	if c.unreadable != nil {
+		errs = append(errs, &ForceError{Reason: ForceUnreadable, Dir: member.Dir, Err: c.unreadable})
 	}
 
-	if s.submodules {
-		errs = append(errs, &ForceError{Reason: fmt.Sprintf("the worktree %s contains initialized submodules, whose unpushed commits would be lost", dir)})
+	if c.dirty {
+		errs = append(errs, &ForceError{Reason: ForceDirty, Dir: member.Dir})
+	}
+
+	if c.submodules {
+		errs = append(errs, &ForceError{Reason: ForceSubmodules, Dir: member.Dir})
 	}
 
 	return errors.Join(errs...)
@@ -231,7 +237,7 @@ func inspectGroupDir(ws Workspace) (groupDirContent, error) {
 	for _, entry := range entries {
 		path := filepath.Join(ws.Dir, entry.Name())
 
-		if slices.ContainsFunc(ws.Members, func(m Member) bool { return m.Worktree && m.Dir == path }) {
+		if slices.ContainsFunc(ws.Members, func(m Member) bool { return m.Worktree != WorktreeAbsent && m.Dir == path }) {
 			continue
 		}
 
@@ -288,7 +294,7 @@ func (p *RemovePlan) removeWorkspace(ctx context.Context, item removal, reporter
 	var failures []error
 
 	for _, member := range item.ws.Members {
-		if !member.Worktree {
+		if member.Worktree == WorktreeAbsent {
 			continue
 		}
 
@@ -426,7 +432,7 @@ func (s source) applyPolicy(ctx context.Context, branch string, policy BranchPol
 
 func (s source) branchFacts(ctx context.Context, branch string, policy BranchPolicy) (branchFacts, error) {
 	name, err := s.remoteName(ctx)
-	if errors.Is(err, errAmbiguousRemote) {
+	if _, ok := errors.AsType[*AmbiguousRemoteError](err); ok {
 		return branchFacts{baseUnknown: true}, nil
 	}
 	if err != nil {

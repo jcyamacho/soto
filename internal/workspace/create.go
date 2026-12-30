@@ -17,7 +17,7 @@ type CreateOptions struct {
 	// base comes from the project or from the remote.
 	Base    string
 	NoFetch bool
-	NoSetup bool
+	Setup   SetupPolicy
 }
 
 // CreateAction is what create does to get the worktree of one repository.
@@ -40,7 +40,7 @@ type CreatePlan struct {
 	Dir     string
 	project config.Project
 	branch  string
-	noSetup bool
+	setup   SetupPolicy
 	members []memberPlan
 }
 
@@ -104,7 +104,7 @@ func (m Manager) PlanCreate(ctx context.Context, p config.Project, branch string
 		return nil, err
 	}
 
-	return &CreatePlan{Dir: dir, project: p, branch: branch, noSetup: opts.NoSetup, members: members}, nil
+	return &CreatePlan{Dir: dir, project: p, branch: branch, setup: opts.Setup, members: members}, nil
 }
 
 // checkGroupDir checks the directory that contains the worktrees of a group
@@ -151,9 +151,14 @@ func (m Manager) checkMember(ctx context.Context, repo config.Repository, dir, b
 	plan := memberPlan{source: s, dir: dir, remote: remote.name, action: chooseAction(exists, local, remote.hasBranch)}
 
 	switch plan.action {
+	case KeepWorktree, ReuseBranch:
+		// The result does not depend on the remote.
 	case TrackBranch:
 		plan.from = remote.name + "/" + branch
+		plan.outdated = remote.unreachable
 	case CreateBranch:
+		plan.outdated = remote.unreachable
+
 		plan.from, plan.start, err = s.resolveBase(ctx, opts.Base, remote)
 		if err != nil {
 			errs = append(errs, err)
@@ -163,10 +168,6 @@ func (m Manager) checkMember(ctx context.Context, repo config.Repository, dir, b
 	if err := errors.Join(errs...); err != nil {
 		// The failed contact can be the reason for the other failed checks.
 		return memberPlan{}, errors.Join(remote.unreachable, err)
-	}
-
-	if remote.unreachable != nil && plan.from != "" {
-		plan.outdated = remote.unreachable
 	}
 
 	return plan, nil
@@ -225,7 +226,7 @@ func (d destination) check(repo config.Repository, branch string) (bool, error) 
 	case d.onBranch != nil && d.onBranch != d.atDir:
 		return false, fmt.Errorf("branch %q is checked out in %s", branch, d.onBranch.Path)
 	case d.onBranch != nil && !d.exists:
-		return false, deletedDirError(d.dir, repo)
+		return false, &DeletedDirError{Dir: d.dir, RepoPath: repo.Path}
 	case d.onBranch != nil:
 		return true, nil
 	case d.atDir != nil && d.atDir.Branch == "":

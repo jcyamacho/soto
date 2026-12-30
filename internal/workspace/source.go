@@ -8,17 +8,12 @@ import (
 	"io/fs"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/jcyamacho/soto/internal/config"
 	"github.com/jcyamacho/soto/internal/git"
 )
 
 const defaultRemote = "origin"
-
-// errAmbiguousRemote reports a repository whose remotes do not show which one
-// soto must use.
-var errAmbiguousRemote = errors.New("cannot choose a remote")
 
 // source is a source repository. It chooses the remote and the base branch, so
 // that create and remove always agree on them.
@@ -63,7 +58,8 @@ func (s source) worktrees(ctx context.Context) ([]git.Worktree, error) {
 }
 
 // remoteName chooses the remote that soto uses. The name is empty when the
-// repository has no such remote.
+// repository has no such remote. The error is an AmbiguousRemoteError when
+// nothing shows which remote to use.
 func (s source) remoteName(ctx context.Context) (string, error) {
 	remotes, err := s.repo.Remotes(ctx)
 	if err != nil {
@@ -81,8 +77,7 @@ func (s source) remoteName(ctx context.Context) (string, error) {
 		return remotes[0], nil
 	}
 
-	return "", fmt.Errorf("%w: none of the remotes %s is named %s; set remote in %s",
-		errAmbiguousRemote, strings.Join(remotes, ", "), defaultRemote, s.File())
+	return "", &AmbiguousRemoteError{Remotes: remotes, File: s.File()}
 }
 
 // remoteState is what soto knows about the remote of a repository.

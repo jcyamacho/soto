@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -14,14 +12,28 @@ import (
 type createOptions struct {
 	project string
 	branch  string
-	plan    workspace.CreateOptions
+	base    string
+	noFetch bool
+	setup   bool
+	noSetup bool
+}
+
+func (o createOptions) setupPolicy() workspace.SetupPolicy {
+	switch {
+	case o.setup:
+		return workspace.SetupAllWorktrees
+	case o.noSetup:
+		return workspace.SetupNone
+	}
+
+	return workspace.SetupNewWorktrees
 }
 
 func (a *app) createCommand() *cobra.Command {
 	var opts createOptions
 
 	cmd := &cobra.Command{
-		Use:   "create [-p <project>] [--base <ref>] [--no-fetch] [--no-setup] <branch>",
+		Use:   "create [-p <project>] [--base <ref>] [--no-fetch] [--setup | --no-setup] <branch>",
 		Short: "Create the workspace of a branch, or complete it",
 		Long: "Creates the workspace for <branch>, or completes it if part of it exists.\n" +
 			"Inside a Git repository that is not registered, create registers it first.",
@@ -36,9 +48,11 @@ func (a *app) createCommand() *cobra.Command {
 	}
 
 	a.projectFlag(cmd, &opts.project)
-	cmd.Flags().StringVar(&opts.plan.Base, "base", "", "ref that a new branch starts from")
-	cmd.Flags().BoolVar(&opts.plan.NoFetch, "no-fetch", false, "do not contact the remote")
-	cmd.Flags().BoolVar(&opts.plan.NoSetup, "no-setup", false, "do not run setup scripts")
+	cmd.Flags().StringVar(&opts.base, "base", "", "ref that a new branch starts from")
+	cmd.Flags().BoolVar(&opts.noFetch, "no-fetch", false, "do not contact the remote")
+	cmd.Flags().BoolVar(&opts.setup, "setup", false, "run setup scripts also in worktrees that exist")
+	cmd.Flags().BoolVar(&opts.noSetup, "no-setup", false, "do not run setup scripts")
+	cmd.MarkFlagsMutuallyExclusive("setup", "no-setup")
 
 	return cmd
 }
@@ -49,7 +63,11 @@ func (a *app) create(ctx context.Context, opts createOptions) error {
 		return err
 	}
 
-	plan, err := a.workspaces.PlanCreate(ctx, p, opts.branch, opts.plan)
+	plan, err := a.workspaces.PlanCreate(ctx, p, opts.branch, workspace.CreateOptions{
+		Base:    opts.base,
+		NoFetch: opts.noFetch,
+		Setup:   opts.setupPolicy(),
+	})
 	if err != nil {
 		return err
 	}
@@ -74,18 +92,8 @@ func (a *app) projectOrRegister(ctx context.Context, id string) (config.Project,
 	}
 
 	p, registered, err := a.workspaces.SelectOrAddProject(ctx, store, id, a.env.Dir)
-
-	if errors.Is(err, workspace.ErrNotRepository) {
-		return config.Project{}, fmt.Errorf("the current directory is not inside a workspace or a Git repository; pass -p <project>\n%w", err)
-	}
-
-	if failed, ok := errors.AsType[*workspace.RegisterError](err); ok {
-		return config.Project{}, fmt.Errorf("cannot register %s: %w\nregister it under another id with: soto project add --id <id> %s",
-			config.Tilde(failed.Path, a.env.Home), failed.Err, failed.Path)
-	}
-
 	if err != nil {
-		return config.Project{}, err
+		return config.Project{}, suggestProject(err)
 	}
 
 	if registered {

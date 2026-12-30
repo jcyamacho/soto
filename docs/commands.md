@@ -31,7 +31,8 @@ Every command accepts `--help`. `soto --version` prints the version.
 ## `soto create`
 
 ```text
-soto create [-p <project>] [--base <ref>] [--no-fetch] [--no-setup] <branch>
+soto create [-p <project>] [--base <ref>] [--no-fetch] [--setup | --no-setup]
+            <branch>
 ```
 
 Creates the workspace for `<branch>`, or completes it if part of it exists.
@@ -138,11 +139,15 @@ It has no upstream until the user pushes it.
 
 For a group project, soto creates the links for the entries of the `files`
 directory. Then soto runs the setup script of each repository whose worktree
-is new in this run, one after another, in the order of `members`. `--no-setup`
-skips the scripts.
+is new in this run, one after another, in the order of `members`. With
+`--setup`, soto runs the scripts also in the worktrees that already exist.
+`--no-setup` skips the scripts.
 
 A script that is not executable or that exits with an error is reported as
 `setup-failed`. soto continues with the other scripts and exits with code 1.
+The worktree stays, and the next `create` reports it as `exists` and does not
+run the script. To run it again, use `soto create --setup <branch>`. The report
+of the failure contains that command.
 
 See [Configuration](configuration.md#setup-script) for both features.
 
@@ -174,7 +179,8 @@ every workspace, and then the source repository of every repository project.
 With `-p`, the picker lists only the entries of that project. The user types
 to filter the list, presses Enter to change to the selected entry, or presses
 Escape to leave without a change. After Escape, soto prints nothing and exits
-with code 1.
+with code 1. When Git cannot read a repository, soto writes the reason to
+standard error, and the picker lists the workspaces of the other projects.
 
 soto draws the picker on the terminal device. Standard output still contains
 only the destination path.
@@ -200,6 +206,9 @@ nothing, in these cases:
 
 - A workspace does not exist.
 - The current directory is inside a workspace.
+- Git cannot read a repository of a workspace.
+- Git cannot read a worktree of a workspace, so soto does not know what would be
+  lost.
 - A worktree of a workspace has uncommitted changes or untracked files.
 - The directory of a member worktree was deleted, but Git still lists the
   worktree. soto then cannot check whether it had initialized submodules.
@@ -211,8 +220,11 @@ nothing, in these cases:
   create. soto created the member worktrees and the links to the entries of
   the `files` directory.
 
-`--force` allows removal in all cases except the first two. soto then discards
-the changes, the submodules, and the other files.
+soto reports every failed check of every workspace.
+
+`--force` allows removal in all cases except the first three. soto then does not
+check the worktrees, and discards the changes, the submodules, and the other
+files.
 
 ### Step 2: remove
 
@@ -294,16 +306,22 @@ contains the workspaces of all valid projects. soto finds workspaces by
 reading the workspace root of each project, and reads the branch of each one
 from Git. soto ignores directories that are not workspaces.
 
-| Column  | Content                             |
-| ------- | ----------------------------------- |
-| PROJECT | Project id                          |
-| BRANCH  | Branch name                         |
-| STATE   | `clean`, `dirty`, or `incomplete`   |
-| PATH    | Workspace directory                 |
+| Column  | Content                                         |
+| ------- | ----------------------------------------------- |
+| PROJECT | Project id                                      |
+| BRANCH  | Branch name                                     |
+| STATE   | `clean`, `dirty`, `incomplete`, or `unreadable` |
+| PATH    | Workspace directory                             |
 
 A workspace is `incomplete` when a member worktree or its directory is missing,
-or when a member worktree is on another branch. Otherwise it is `dirty` when any worktree has uncommitted changes or
-untracked files.
+or when a member worktree is on another branch. Otherwise it is `dirty` when any
+worktree has uncommitted changes or untracked files. It is `unreadable` when Git
+cannot read one of its worktrees.
+
+When Git cannot read a repository, the list does not contain the workspaces of
+the projects that use it. soto still lists the workspaces of the other projects.
+In this case, and for an `unreadable` workspace, soto writes the reason to
+standard error and exits with code 1.
 
 ## `soto exec`
 
@@ -364,11 +382,14 @@ Lists the registered projects.
 | PROJECT | Project id                                           |
 | FORM    | `repository` or `group`                              |
 | SOURCE  | Path of the source repository, or the member ids     |
-| STATE   | `ok`, `missing`, or `invalid`                        |
+| STATE   | `ok`, `missing`, `unusable`, or `invalid`            |
 
-A repository project whose path does not exist is `missing`. A project with an
-invalid configuration is `invalid`, and soto writes the reason to standard
-error.
+A repository project whose path does not exist is `missing`. It is `unusable`
+when the path exists but is not the main worktree of a Git repository that soto
+can use, for example because Git refuses it or because the repository is bare. A
+project with an invalid configuration is `invalid`. For `unusable` and
+`invalid`, soto writes the reason to standard error. A group project does not
+show the state of its members, because each one has its own row.
 
 ## `soto project add`
 

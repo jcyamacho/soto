@@ -52,6 +52,10 @@ says nothing about the directory.
   command that needs the project fails, and `soto project list` can still show
   the project.
 
+This package owns the layout of the config directory and the content of the
+settings files. It does not inspect the source repositories, and it does not
+know what the setup script of a project does.
+
 The same function checks the members of a group when soto loads it and when
 `Store.AddGroup` registers it.
 
@@ -74,11 +78,19 @@ need:
   `SelectOrAddProject` does so only when no project has that repository, which
   is the automatic registration of `soto create`.
 - `Find` and `List` find workspaces on disk. They compare the directories of
-  the layout with the worktrees that Git reports.
+  the layout with the worktrees that Git reports. When `List` cannot read a
+  project, it returns the workspaces of the others together with the error.
+- `Statuses` and `ProjectStatuses` read the condition of workspaces and of
+  projects. They run at the same time for several items, because each item needs
+  its own git processes.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
 - `PlanRemove` and `RemovePlan.Execute` implement `soto remove`.
 - `Target` and `Workspace.Exec` implement `soto exec`.
 - `Branches` lists the branches that the completions offer.
+
+The function `AddSetupScript` creates a setup script from the template. The
+template documents the `SOTO_*` variables, so it is in the same package as the
+code that sets them.
 
 The type `source` is a source repository together with the rules that choose
 its remote and its base branch. `create` starts a new branch from that base, and
@@ -90,13 +102,16 @@ This package does not know the command line and formats no report:
   known, and return an error that joins every failure. `create` reports to a
   `CreateReporter` and `remove` to a `RemoveReporter`. These interfaces have one
   method for each kind of event, and `cli` implements them.
-- The results have typed values, such as `CreateAction` and `BranchOutcome`.
-  `cli` chooses the words for them.
+- Every state and result is a typed constant, such as `State`, `WorktreeState`,
+  `ProjectState`, `CreateAction`, and `BranchOutcome`. `cli` chooses the words
+  for them.
 - The checks of one repository or workspace return one error, which joins every
   failed check with `errors.Join`. A `CheckError` adds the id of the repository
   or the branch of the workspace to it.
 - A failed check that an option or a command gets past has its own error type,
-  such as `ForceError` or `BaseError`.
+  such as `ForceError` or `BaseError`. Its message says what is wrong and names
+  no option or command. The fields of the error have what `cli` needs to add
+  that advice, for example the `ForceReason` of a `ForceError`.
 - A `Runner` starts the programs of the user: setup scripts, the command of
   `soto exec`, and the editor. It holds their environment and streams.
 
@@ -105,8 +120,8 @@ This package does not know the command line and formats no report:
 This package defines the commands with the cobra library, reads options,
 prints tables, paths, and report lines, and maps errors to exit codes. It adds
 the option or the command that gets past a failed check to the error message.
-It also contains the shell functions, the setup script template, and the
-picker.
+`hint.go` has all of this advice, and quotes the paths and branches in a command
+for the shell. The package also contains the shell functions and the picker.
 
 Each command has a struct with its options and two functions. The first one
 defines the command line and stores the options in the struct. The second one
@@ -135,7 +150,8 @@ The check phase turns most failures into "nothing happened". The execute
 phase does not undo its work when one repository fails. Both commands are
 written so that a second run completes the first one: `create` reports an
 existing worktree as `exists`, and `remove` skips a member worktree that is
-already gone.
+already gone. The exception is a setup script that failed: `create` runs it
+again only with `--setup`.
 
 The check of `create` contacts the remote, so `PlanCreate` runs the check of
 each member in its own goroutine and collects the results in member order.
@@ -313,6 +329,8 @@ mise run check    # lint, test, and build
 
 - `depguard` checks the import rules between packages.
 - `errorlint` finds comparisons and type assertions that miss a wrapped error.
+- `exhaustive` finds a `switch` that does not name every constant of a type. A
+  new state therefore cannot get the text of another one by accident.
 - `gocritic` and `revive` check style and common mistakes.
 - `modernize` finds code that a newer Go feature makes simpler.
 - `unparam` finds parameters and results that no caller needs.
@@ -384,6 +402,7 @@ each decision, in the MADR 4.0.0 format:
 12. [Change the directory with a shell function and a file](decisions/0012-change-the-directory-with-a-shell-function-and-a-file.md)
 13. [Run any command in a workspace with `soto exec`](decisions/0013-run-any-command-in-a-workspace-with-soto-exec.md)
 14. [Continue with the local state when the remote cannot be reached](decisions/0014-continue-with-the-local-state-when-the-remote-cannot-be-reached.md)
+15. [Run a setup script again only on request](decisions/0015-run-a-setup-script-again-only-on-request.md)
 
 ## Scope and known limitations
 

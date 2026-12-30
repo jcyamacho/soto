@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -39,23 +40,32 @@ func TestDecideBranch(t *testing.T) {
 	}
 }
 
-func TestWorktreeStateCheckReportsEveryReason(t *testing.T) {
+func TestWorktreeContentCheckReportsEveryReason(t *testing.T) {
 	t.Parallel()
 
-	onBranch := Member{Worktree: true, Dir: "/root/x", Branch: "x"}
-	moved := Member{Worktree: true, Dir: "/root/x", Branch: "y"}
+	onBranch := Member{Worktree: WorktreePresent, Dir: "/root/x", Branch: "x"}
+	deleted := Member{Worktree: WorktreeDeleted, Dir: "/root/x", Branch: "x"}
+	moved := Member{Worktree: WorktreePresent, Dir: "/root/x", Branch: "y"}
 
 	tests := []struct {
-		name  string
-		state worktreeState
-		want  []string
+		name    string
+		member  Member
+		content worktreeContent
+		want    []ForceReason
 	}{
-		{name: "clean", state: worktreeState{member: onBranch}},
-		{name: "missing directory", state: worktreeState{member: onBranch, dirMissing: true}, want: []string{"its directory is missing"}},
+		{name: "clean", member: onBranch},
+		{name: "deleted directory", member: deleted, want: []ForceReason{ForceDeletedDir}},
 		{
-			name:  "all reasons",
-			state: worktreeState{member: moved, dirty: true, submodules: true},
-			want:  []string{`is on branch "y"`, "uncommitted changes", "submodules"},
+			name:    "unreadable on another branch",
+			member:  moved,
+			content: worktreeContent{unreadable: errors.New("broken index")},
+			want:    []ForceReason{ForceOtherBranch, ForceUnreadable},
+		},
+		{
+			name:    "changes and submodules",
+			member:  onBranch,
+			content: worktreeContent{dirty: true, submodules: true},
+			want:    []ForceReason{ForceDirty, ForceSubmodules},
 		},
 	}
 
@@ -63,21 +73,36 @@ func TestWorktreeStateCheckReportsEveryReason(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := test.state.check("x")
-
-			if len(test.want) == 0 {
-				wantError(t, err, "")
-
-				return
-			}
-
-			for _, want := range test.want {
-				wantError(t, err, want)
-			}
-
-			if _, ok := errors.AsType[*ForceError](err); !ok {
-				t.Errorf("got error %v, want a ForceError", err)
+			if got := forceReasons(t, test.content.check(test.member, "x")); !slices.Equal(got, test.want) {
+				t.Errorf("got reasons %v, want %v", got, test.want)
 			}
 		})
 	}
+}
+
+// forceReasons returns the reasons of the ForceErrors that err joins.
+func forceReasons(t *testing.T, err error) []ForceReason {
+	t.Helper()
+
+	if err == nil {
+		return nil
+	}
+
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("got error %v, want joined errors", err)
+	}
+
+	var reasons []ForceReason
+
+	for _, reason := range joined.Unwrap() {
+		forced, ok := errors.AsType[*ForceError](reason)
+		if !ok {
+			t.Fatalf("got error %v, want a ForceError", reason)
+		}
+
+		reasons = append(reasons, forced.Reason)
+	}
+
+	return reasons
 }

@@ -145,7 +145,8 @@ A repository project can have an executable file named `setup` in its project
 directory. soto runs it inside each new worktree of that project, with the
 variables `SOTO_PROJECT`, `SOTO_BRANCH`, `SOTO_SOURCE`, `SOTO_WORKTREE`, and
 `SOTO_WORKSPACE`. `soto project setup` creates the script from a template and
-opens it in `$VISUAL` or `$EDITOR`.
+opens it in `$VISUAL` or `$EDITOR`. If the script fails, run it again with
+`soto create --setup <branch>`.
 
 soto runs setup scripts only from the config directory, never a script that
 comes from a repository.

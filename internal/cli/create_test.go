@@ -3,6 +3,7 @@ package cli_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -307,6 +308,27 @@ func TestCreateReportsThatGitCannotRun(t *testing.T) {
 	}
 }
 
+func TestCreateSuggestsCommandThatWorksForPathWithSpecialCharacters(t *testing.T) {
+	w := newWorld(t)
+	api := w.clone(w.remote("api"), "it's my code/api")
+	w.ok(api, "create", "x")
+
+	if err := os.RemoveAll(w.workspace("api", "x")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := w.fails(1, api, "create", "x")
+
+	_, command, found := strings.Cut(res.stderr, "; run: ")
+	wantEqual(t, found, true)
+
+	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", command, err, out)
+	}
+
+	w.ok(api, "create", "x")
+}
+
 func TestCreateRefusesDestinationWithOtherFiles(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
@@ -608,4 +630,29 @@ func TestCreateSetupScriptOptions(t *testing.T) {
 
 	w.ok(api, "create", "--no-setup", "skipped")
 	wantEqual(t, exists(w.workspace("api", "skipped", "setup.out")), false)
+
+	w.fails(2, api, "create", "--setup", "--no-setup", "skipped")
+}
+
+func TestCreateRunsFailedSetupScriptAgainOnRequest(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group(api, web)
+
+	network := filepath.Join(w.home, "network")
+	script := "#!/bin/sh\ntest -e '" + network + "' && touch setup.out\n"
+	writeFile(t, filepath.Join(w.config, "projects", "api", "setup"), script, 0o755)
+
+	res := w.fails(1, w.home, "create", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "; run it again with: soto create -p checkout --setup x")
+
+	writeFile(t, network, "", 0o644)
+	done := w.workspace("checkout", "x", "api", "setup.out")
+
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	wantEqual(t, exists(done), false)
+
+	res = w.ok(w.home, "create", "-p", "checkout", "--setup", "x")
+	wantContains(t, res.stderr, "api  exists   x")
+	wantEqual(t, exists(done), true)
 }

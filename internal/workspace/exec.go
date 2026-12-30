@@ -53,12 +53,12 @@ func (m Manager) locate(ctx context.Context, p config.Project, branch, dir strin
 
 func checkOnBranch(ws Workspace, member Member) error {
 	switch {
-	case !member.Worktree:
+	case member.Worktree == WorktreeAbsent:
 		return &MissingWorktreeError{ProjectID: ws.Project.ID, Branch: ws.Branch, Dir: member.Dir}
-	case member.dirMissing():
-		return deletedDirError(member.Dir, member.Repo)
+	case member.Worktree == WorktreeDeleted:
+		return &DeletedDirError{Dir: member.Dir, RepoPath: member.Repo.Path}
 	case !member.on(ws.Branch):
-		return fmt.Errorf("the worktree at %s is on %s, not branch %q", member.Dir, member.checkout(), ws.Branch)
+		return fmt.Errorf("the worktree at %s is on %s, not branch %q", member.Dir, checkoutText(member.Branch), ws.Branch)
 	}
 
 	return nil

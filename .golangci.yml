@@ -4,6 +4,7 @@ linters:
   enable:
     - depguard
     - errorlint
+    - exhaustive
     - gocritic
     - modernize
     - revive

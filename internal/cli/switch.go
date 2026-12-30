@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jcyamacho/soto/internal/config"
+	"github.com/jcyamacho/soto/internal/workspace"
 )
 
 type switchOptions struct {
@@ -75,11 +76,16 @@ func (a *app) pick(ctx context.Context, opts switchOptions) error {
 		return err
 	}
 
-	destinations, err := a.destinations(ctx, projects)
+	workspaces, err := a.workspaces.List(ctx, projects)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
-		return err
+		// The user can still change to a workspace of another project.
+		printError(a.env.Stderr, err)
 	}
 
+	destinations := listDestinations(workspaces, projects)
 	if len(destinations) == 0 {
 		return errors.New("there is no workspace or source repository to switch to")
 	}
@@ -92,12 +98,9 @@ func (a *app) pick(ctx context.Context, opts switchOptions) error {
 	return a.arrive(destinations[index].dir)
 }
 
-func (a *app) destinations(ctx context.Context, projects []config.Project) ([]destination, error) {
-	workspaces, err := a.workspaces.List(ctx, projects)
-	if err != nil {
-		return nil, err
-	}
-
+// listDestinations returns the workspaces and then the source repositories of the
+// projects.
+func listDestinations(workspaces []workspace.Workspace, projects []config.Project) []destination {
 	var destinations []destination
 	for _, ws := range workspaces {
 		destinations = append(destinations, destination{project: ws.Project.ID, name: ws.Branch, dir: ws.Dir})
@@ -109,7 +112,7 @@ func (a *app) destinations(ctx context.Context, projects []config.Project) ([]de
 		}
 	}
 
-	return destinations, nil
+	return destinations
 }
 
 func destinationLabels(destinations []destination, home string) []string {

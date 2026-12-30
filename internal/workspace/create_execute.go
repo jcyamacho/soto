@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -22,7 +21,8 @@ type CreateReporter interface {
 	// LinksFailed reports that soto could not link the files of the group
 	// project.
 	LinksFailed(err error)
-	// SetupFailed reports the setup script of one repository.
+	// SetupFailed reports the setup script of one repository. The error is a
+	// SetupError.
 	SetupFailed(repoID string, err error)
 }
 
@@ -40,8 +40,9 @@ type CreateResult struct {
 
 // Execute creates the worktrees, links the files of a group project, and runs
 // the setup scripts. It continues after a failure and does not undo what it
-// created: running create again completes the workspace. The error joins every
-// failure that it reported.
+// created: running create again completes the workspace, but repeats a failed
+// setup script only with SetupAllWorktrees. The error joins every failure that
+// it reported.
 func (p *CreatePlan) Execute(ctx context.Context, runner Runner, reporter CreateReporter) error {
 	for _, member := range p.members {
 		if member.outdated != nil {
@@ -50,7 +51,7 @@ func (p *CreatePlan) Execute(ctx context.Context, runner Runner, reporter Create
 	}
 
 	var failures []error
-	var added []memberPlan
+	var toSetUp []memberPlan
 
 	for _, member := range p.members {
 		err := p.addWorktree(ctx, member)
@@ -63,11 +64,14 @@ func (p *CreatePlan) Execute(ctx context.Context, runner Runner, reporter Create
 			Err:    err,
 		})
 
-		switch {
-		case err != nil:
+		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", member.source.ID, err))
-		case member.action != KeepWorktree:
-			added = append(added, member)
+
+			continue
+		}
+
+		if p.setup.includes(member.action) {
+			toSetUp = append(toSetUp, member)
 		}
 	}
 
@@ -86,12 +90,9 @@ func (p *CreatePlan) Execute(ctx context.Context, runner Runner, reporter Create
 		}
 	}
 
-	if p.noSetup {
-		return errors.Join(failures...)
-	}
-
-	for _, member := range added {
+	for _, member := range toSetUp {
 		if err := p.runSetup(ctx, runner, member); err != nil {
+			err = &SetupError{ProjectID: p.project.ID, Branch: p.branch, Err: err}
 			reporter.SetupFailed(member.source.ID, err)
 
 			failures = append(failures, fmt.Errorf("%s: %w", member.source.ID, err))
@@ -122,34 +123,4 @@ func (p *CreatePlan) addWorktree(ctx context.Context, member memberPlan) error {
 	default:
 		return fmt.Errorf("unknown action %d", member.action)
 	}
-}
-
-func (p *CreatePlan) runSetup(ctx context.Context, runner Runner, member memberPlan) error {
-	script := member.source.SetupScript()
-
-	info, err := os.Stat(script)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	if info.Mode()&0o111 == 0 {
-		return fmt.Errorf("%s is not executable", script)
-	}
-
-	variables := []string{
-		"SOTO_PROJECT=" + member.source.ID,
-		"SOTO_BRANCH=" + p.branch,
-		"SOTO_SOURCE=" + member.source.Path,
-		"SOTO_WORKTREE=" + member.dir,
-		"SOTO_WORKSPACE=" + p.Dir,
-	}
-
-	if err := runner.Run(ctx, member.dir, variables, script); err != nil {
-		return fmt.Errorf("%s: %w", script, err)
-	}
-
-	return nil
 }
