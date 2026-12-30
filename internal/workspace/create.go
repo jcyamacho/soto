@@ -312,6 +312,8 @@ func resolveBase(ctx context.Context, r git.Repo, repo config.Project, baseOptio
 	switch {
 	case baseOption != "":
 		ref = baseOption
+	case !remote.configured && repo.Base != "":
+		ref = repo.Base
 	case !remote.configured:
 		ref, _ = r.CurrentBranch(ctx)
 	case repo.Base != "":

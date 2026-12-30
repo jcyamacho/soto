@@ -242,13 +242,13 @@ func (p *RemovePlan) removeMember(ctx context.Context, ws Workspace, member Memb
 // decideBranch reports whether remove deletes the local branch, and the note
 // for the report.
 func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch string, policy BranchPolicy) (remove bool, note string, err error) {
-	baseBranch := repo.Base
-	if baseBranch == "" {
-		baseBranch, _ = r.RemoteDefaultBranch(ctx, repo.Remote)
+	base, err := findBase(ctx, r, repo)
+	if err != nil {
+		return false, "", err
 	}
 
 	switch {
-	case branch == baseBranch:
+	case branch == base.branch:
 		return false, "kept (base branch)", nil
 	case policy == BranchesKeep:
 		return false, "kept", nil
@@ -256,7 +256,7 @@ func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch s
 		return true, "deleted", nil
 	}
 
-	merged, err := branchIsMerged(ctx, r, repo.Remote, baseBranch, branch)
+	merged, err := branchIsMerged(ctx, r, base.ref, branch)
 	if err != nil {
 		return false, "", err
 	}
@@ -268,16 +268,51 @@ func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch s
 	return true, "deleted", nil
 }
 
+// baseBranch is the branch that remove compares a branch with. Both fields
+// are empty when soto cannot determine it.
+type baseBranch struct {
+	branch string
+	// ref is the full ref name. It is a local branch when the repository has
+	// no remote.
+	ref string
+}
+
+func findBase(ctx context.Context, r git.Repo, repo config.Project) (baseBranch, error) {
+	hasRemote, err := r.HasRemote(ctx, repo.Remote)
+	if err != nil {
+		return baseBranch{}, err
+	}
+
+	branch := repo.Base
+
+	switch {
+	case branch != "":
+	case hasRemote:
+		branch, _ = r.RemoteDefaultBranch(ctx, repo.Remote)
+	default:
+		branch, _ = r.CurrentBranch(ctx)
+	}
+
+	if branch == "" {
+		return baseBranch{}, nil
+	}
+
+	if !hasRemote {
+		return baseBranch{branch: branch, ref: git.LocalRef(branch)}, nil
+	}
+
+	return baseBranch{branch: branch, ref: git.RemoteRef(repo.Remote, branch)}, nil
+}
+
 // branchIsMerged reports whether deleting the local branch loses no change:
-// its tip is reachable from the base branch of the remote or from its
-// upstream, or merging it into the base branch would add nothing.
-func branchIsMerged(ctx context.Context, r git.Repo, remote, baseBranch, branch string) (bool, error) {
+// its tip is reachable from the base or from its upstream, or merging it into
+// the base would add nothing. base is a full ref name, or empty.
+func branchIsMerged(ctx context.Context, r git.Repo, base, branch string) (bool, error) {
 	tip := git.LocalRef(branch)
 
 	var targets []string
 
-	base := git.RemoteRef(remote, baseBranch)
-	if exists, _ := r.RefExists(ctx, base); baseBranch != "" && exists {
+	if exists, _ := r.RefExists(ctx, base); base != "" && exists {
 		targets = append(targets, base)
 	}
 

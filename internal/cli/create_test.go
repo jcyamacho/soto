@@ -208,13 +208,25 @@ func TestCreateOutsideRepositoryExplainsProjectOption(t *testing.T) {
 
 func TestCreateWithoutRemoteStartsFromCurrentBranch(t *testing.T) {
 	w := newWorld(t)
-	local := filepath.Join(w.home, "code", "local")
-	git(t, w.home, "init", "--quiet", local)
-	commitFile(t, local, "README.md")
+	local := w.localRepo("local")
 
 	res := w.ok(local, "create", "x")
 
 	wantContains(t, res.stderr, "local  created  x from main")
+}
+
+func TestCreateWithoutRemoteStartsFromConfiguredBase(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	w.ok(local, "project", "add")
+	w.setBase("local", local, "main")
+	git(t, local, "switch", "--quiet", "--create", "other")
+	commitFile(t, local, "other.txt")
+
+	res := w.ok(local, "create", "x")
+
+	wantContains(t, res.stderr, "local  created  x from main")
+	wantEqual(t, exists(w.workspace("local", "x", "other.txt")), false)
 }
 
 func TestCreateNoFetchUsesLocalRemoteState(t *testing.T) {

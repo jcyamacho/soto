@@ -188,6 +188,26 @@ func (w *world) repo(name string) string {
 	return w.clone(w.remote(name), filepath.Join("code", name))
 }
 
+// localRepo creates a repository at ~/code/<name> that has no remote and one
+// commit on main.
+func (w *world) localRepo(name string) string {
+	w.t.Helper()
+
+	dir := filepath.Join(w.home, "code", name)
+	git(w.t, w.home, "init", "--quiet", dir)
+	commitFile(w.t, dir, "README.md")
+
+	return dir
+}
+
+// setBase sets the key base of a registered repository project.
+func (w *world) setBase(id, repo, base string) {
+	w.t.Helper()
+
+	content := fmt.Sprintf("path = %q\nbase = %q\n", repo, base)
+	writeFile(w.t, filepath.Join(w.config, "projects", id, "project.toml"), content, 0o644)
+}
+
 // clone clones a remote to a path below the home directory.
 func (w *world) clone(remote, path string, options ...string) string {
 	w.t.Helper()

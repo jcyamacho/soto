@@ -88,13 +88,16 @@ soto uses the first of these that applies:
    in the repository, for example `origin/release`, a tag, a commit id, or a
    local branch. For a group project, the ref must resolve in every member
    that needs a new branch.
-2. `<remote>/<base>`, where `<base>` is the `base` key of the project.
+2. The `base` key of the project. It names the branch `<remote>/<base>`, or
+   the local branch `<base>` in a repository with no remote.
 3. `<remote>/<default>`, where `<default>` is the default branch of the
    remote. soto asks the remote for it. With `--no-fetch`, or if the remote
    has no default branch, soto uses the default branch that Git recorded
    locally for the remote.
 4. For a repository with no remote: the branch that is checked out in the
    source repository.
+
+A repository has no remote here when no remote has the configured name.
 
 If none applies, the check step fails and tells the user to set `base` or to
 pass `--base`. soto does not guess a branch name.
@@ -194,9 +197,9 @@ when a member failed. Running the same command again completes the removal.
 After soto removes a worktree, it deletes the local branch only when no change
 would be lost. That is the case when one of these conditions is true:
 
-- The tip of the branch is reachable from the base branch of the remote, or
-  from the upstream of the branch.
-- Merging the branch into the base branch of the remote would add no change.
+- The tip of the branch is reachable from the base branch, or from the
+  upstream of the branch.
+- Merging the branch into the base branch would add no change.
   This condition detects a branch that was merged by squash or by rebase. In
   that case the commits differ, but the base branch already has their content.
 
@@ -205,6 +208,11 @@ In any other case soto keeps the branch.
 The base branch here is `<remote>/<base>`, or the default branch that Git
 recorded locally for the remote. `remove` does not fetch. It decides from the
 remote state that Git already has locally.
+
+In a repository that has no remote with the configured name, the base branch
+is the local branch `<base>`. Without the `base` key, it is the branch that is
+checked out in the source repository. If the source repository has a detached
+HEAD, there is no base branch, and soto checks only the upstream.
 
 The options change this behavior:
 

@@ -37,8 +37,9 @@ type Project struct {
 	// Path is the source repository of a repository project.
 	Path   string
 	Remote string
-	// Base is the branch on the remote that new branches start from. It is
-	// empty when the project uses the default branch of the remote.
+	// Base is the branch that new branches start from. It is a branch on the
+	// remote, or a local branch when the repository has no remote. It is empty
+	// when the project does not set it.
 	Base string
 	// Members are the ids of the repository projects of a group project.
 	Members []string

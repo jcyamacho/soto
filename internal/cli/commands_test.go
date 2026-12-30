@@ -73,6 +73,59 @@ func TestRemoveDeletesPushedBranchAndKeepsBranchOnRequest(t *testing.T) {
 	wantEqual(t, hasBranch(api, "kept"), true)
 }
 
+func TestRemoveWithoutRemoteComparesWithCurrentBranch(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+
+	for _, branch := range []string{"unchanged", "merged", "squashed", "unmerged"} {
+		w.ok(local, "create", branch)
+	}
+
+	for _, branch := range []string{"merged", "squashed", "unmerged"} {
+		commitFile(t, w.workspace("local", branch), branch+".txt")
+	}
+
+	git(t, local, "merge", "--quiet", "merged")
+	git(t, local, "merge", "--quiet", "--squash", "squashed")
+	git(t, local, "commit", "--quiet", "--message", "squashed")
+
+	res := w.ok(local, "remove", "unchanged", "merged", "squashed", "unmerged")
+
+	wantContains(t, res.stderr, "local  removed  unchanged, branch deleted")
+	wantContains(t, res.stderr, "local  removed  merged, branch deleted")
+	wantContains(t, res.stderr, "local  removed  squashed, branch deleted")
+	wantContains(t, res.stderr, "local  removed  unmerged, branch kept (unmerged)")
+	wantEqual(t, hasBranch(local, "squashed"), false)
+	wantEqual(t, hasBranch(local, "unmerged"), true)
+}
+
+func TestRemoveWithoutRemoteComparesWithConfiguredBase(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	w.ok(local, "create", "x")
+	w.setBase("local", local, "main")
+	commitFile(t, w.workspace("local", "x"), "x.txt")
+	git(t, local, "switch", "--quiet", "--create", "other")
+	git(t, local, "merge", "--quiet", "x")
+
+	res := w.ok(local, "remove", "x")
+
+	wantContains(t, res.stderr, "local  removed  x, branch kept (unmerged)")
+	wantEqual(t, hasBranch(local, "x"), true)
+}
+
+func TestRemoveWithoutRemoteKeepsBranchWhenHeadIsDetached(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	w.ok(local, "create", "x")
+	git(t, local, "switch", "--quiet", "--detach")
+
+	res := w.ok(local, "remove", "x")
+
+	wantContains(t, res.stderr, "local  removed  x, branch kept (unmerged)")
+	wantEqual(t, hasBranch(local, "x"), true)
+}
+
 func TestRemoveChecksEveryWorkspaceBeforeItRemoves(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")

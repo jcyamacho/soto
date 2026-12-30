@@ -77,7 +77,10 @@ Rules:
 - `path` and `workspace_root` must be absolute or start with `~`. A relative
   path is an error.
 - `base` is the name of a branch on the remote, without the remote name.
-  Without it, a new branch starts from the default branch of the remote.
+  Without it, a new branch starts from the default branch of the remote. In a
+  repository that has no remote with the configured name, `base` is the name
+  of a local branch, and its default is the branch that is checked out in the
+  source repository.
 - `members` must contain at least one id, and no id twice. The order of
   `members` is the order in which soto processes the repositories.
 - Every member must be the id of a registered repository project.
