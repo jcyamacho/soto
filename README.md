@@ -1,8 +1,13 @@
 # soto
 
-`soto` is a command-line tool that manages Git worktrees as workspaces. A
-workspace holds one branch of one repository, or the same branch of several
-repositories in one directory.
+`soto` is a command-line tool for working on several Git branches at the same
+time. It gives each branch its own directory, called a workspace. A workspace
+holds one Git worktree, or one worktree in each of several repositories that
+change together.
+
+soto finds the base of a new branch, creates the worktrees, and runs your setup
+scripts. `soto remove` then removes the worktrees, and the branches that lose no
+change.
 
 "Soto" is the Spanish word for a small grove. A workspace is a small group of
 worktrees.
@@ -21,7 +26,8 @@ web  tracked  promo-codes from origin/promo-codes
 ~/soto/checkout/promo-codes
 ```
 
-The technical documentation is in [docs](docs/README.md).
+[Product](docs/product.md) explains the purpose, the principles, and the scope
+of soto. The technical documentation is in [docs](docs/README.md).
 
 ## Install
 

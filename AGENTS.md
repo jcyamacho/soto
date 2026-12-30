@@ -1,46 +1,56 @@
 # Agent instructions
 
-soto is a Go command-line tool that manages Git worktrees as workspaces.
+soto is a Go command-line tool that gives each branch its own directory, called
+a workspace. A workspace is one Git worktree, or one worktree in each of
+several repositories that change together. People and coding agents use the
+same commands.
 
-## Sources to consult
+soto manages the worktrees, not the work inside them. Building, committing,
+merging, and pushing belong to Git and to the tools of the user.
 
-The `docs/` directory describes the current behavior and design. Before you
-edit code, read the document that owns your change and follow it:
+## Before you change something
 
-- `docs/commands.md` when you change what a command checks, changes, prints,
-  or returns. It owns the steps of each command, the content of standard
-  output and standard error, the exit codes, and the safety rules.
-- `docs/concepts.md` when you change the workspace layout, how soto selects
-  the project of a command, or how it registers projects.
-- `docs/configuration.md` when you change the config directory, the settings
-  files, setup scripts, linked files, or an environment variable.
-- `docs/architecture.md` when you add a Git operation, move a responsibility
-  to another package, add a dependency, or add tests. It owns the package
-  responsibilities, the Git commands that soto runs with the errors they
-  prevent, and the test approach.
-- `docs/decisions/` when you make or change a design decision. Each decision
-  has one record in the MADR 4.0.0 format, and `docs/architecture.md` lists
-  them. A decision comes before the documents and the code that follow from
-  it, and they can change without the decision changing. A record may
-  describe code patterns or structure, but never links to or names
-  `README.md`, `docs/`, or files of the code; those may link to records.
+Read the document that owns your change, and follow it:
 
-## Obligations
+- **A new command, option, or output format:** `docs/product.md`. It owns the
+  purpose, the principles, and the scope. If the change is out of scope, not
+  supported today, or breaks a principle, say so and ask before you write code.
+- **A design decision:** `docs/decisions/README.md`. Write the record before
+  the code.
+- **What a command checks, changes, prints, or returns:** `docs/commands.md`.
+  It owns the steps of each command, the output, the exit codes, and the safety
+  rules.
+- **The workspace layout, project selection, or registration:**
+  `docs/concepts.md`.
+- **The config directory, the settings files, setup scripts, linked files, or
+  environment variables:** `docs/configuration.md`.
+- **Any code in `internal/`:** in `docs/architecture.md`, the section of the
+  package and "Check first, then act". They own the package responsibilities
+  and the rules for errors, states, and checks. Read these sections too when
+  they apply:
+  - "How soto uses Git" for a Git operation
+  - "Command line" for an error message or an exit code
+  - "Dependencies" for a new module
+  - "Tests" for a test
+
+## Rules
 
 - Treat the safety rules in `docs/commands.md` as invariants. Change one only
   when the user asks for that change explicitly.
-- When a change alters behavior that `README.md` or a document in `docs/`
-  describes, update that document in the same change.
+- When a change alters behavior or design that `README.md` or a document in
+  `docs/` describes, update that document in the same change.
 - Write code, comments, and documentation in English.
+- Write commit messages as Conventional Commits. The release notes filter
+  commits by type.
 
 ## Validation
 
-Install the pinned tools once with `mise install`. After a code change, run
-`mise run check` from the repository root. It runs the linter, the tests with
-the race detector, and the build. It must pass before you report the change
-as complete.
+Install the pinned tools once with `mise install`. After a code change,
+`mise run check` must pass before you report the change as complete. If mise
+cannot run, run the commands of its three tasks, which "Checks" in
+`docs/architecture.md` lists, and say so.
 
-- The tests do not execute the shell functions in `internal/cli/shell`, and
-  they do not draw the picker of `soto switch` on a terminal. After a change
-  to either, run it in the real shell or terminal. If you cannot, report it
-  as unverified.
+The tests do not execute the shell functions in `internal/cli/shell`, and they
+do not draw the picker of `soto switch` on a terminal. After a change to
+either, run it in the real shell or terminal. If you cannot, report it as
+unverified.

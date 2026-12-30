@@ -385,38 +385,13 @@ on a real terminal has no automated test.
 
 ## Design decisions
 
-The design decisions are recorded in [decisions](decisions/), one record for
-each decision, in the MADR 4.0.0 format:
+[Decisions](decisions/README.md) lists the design decisions and explains how to
+record one.
 
-1. [Model repositories and groups as one concept, the project](decisions/0001-model-repositories-and-groups-as-one-concept-the-project.md)
-2. [Keep the configuration in a central directory with one directory per project](decisions/0002-keep-the-configuration-in-a-central-directory-with-one-directory-per-project.md)
-3. [Register the repository automatically in `create`](decisions/0003-register-the-repository-automatically-in-create.md)
-4. [Place all workspaces under one root](decisions/0004-place-all-workspaces-under-one-root.md)
-5. [Derive all state from the layout and Git](decisions/0005-derive-all-state-from-the-layout-and-git.md)
-6. [Link the shared files of a group project into its workspaces](decisions/0006-link-the-shared-files-of-a-group-project-into-its-workspaces.md)
-7. [Resolve each member separately and let `create` run again](decisions/0007-resolve-each-member-separately-and-let-create-run-again.md)
-8. [Check first, and do not undo a failed run](decisions/0008-check-first-and-do-not-undo-a-failed-run.md)
-9. [Let `remove` decide about branches without a question](decisions/0009-let-remove-decide-about-branches-without-a-question.md)
-10. [Run setup scripts only from the config directory](decisions/0010-run-setup-scripts-only-from-the-config-directory.md)
-11. [Select the project with the `-p` option](decisions/0011-select-the-project-with-the-p-option.md)
-12. [Change the directory with a shell function and a file](decisions/0012-change-the-directory-with-a-shell-function-and-a-file.md)
-13. [Run any command in a workspace with `soto exec`](decisions/0013-run-any-command-in-a-workspace-with-soto-exec.md)
-14. [Continue with the local state when the remote cannot be reached](decisions/0014-continue-with-the-local-state-when-the-remote-cannot-be-reached.md)
-15. [Run a setup script again only on request](decisions/0015-run-a-setup-script-again-only-on-request.md)
+## Known limitations
 
-## Scope and known limitations
-
-soto does not do these things:
-
-- Merge, rebase, or push branches
-- Clone repositories
-- Nest a group project inside another group project
-- Run a setup script for a group project, or a script stored in a repository
-- Print structured output, such as JSON
-- Use a bare repository as the source repository of a project
-- Run on Windows
-
-Known limitations:
+[Product](product.md) lists what is out of scope and what soto does not support
+today. These limitations affect the capabilities that soto has:
 
 - **Search tools and links.** Some search tools do not follow symbolic links
   when they search a directory. For example, ripgrep skips them by default. A
