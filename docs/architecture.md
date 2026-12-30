@@ -101,11 +101,15 @@ soto runs these git commands:
 - Fetch branches: `git fetch --quiet <remote> <branch>...`
 - Read the recorded default branch:
   `git symbolic-ref refs/remotes/<remote>/HEAD`
+- Record the default branch: `git remote set-head <remote> <branch>`
+- Find the branch that is checked out: `git symbolic-ref HEAD`
 - Add a worktree for a local branch: `git worktree add <dir> <branch>`
 - Add a tracking branch:
-  `git worktree add --track -b <branch> <dir> <remote>/<branch>`
+  `git worktree add --no-track -b <branch> <dir> refs/remotes/<remote>/<branch>`,
+  then
+  `git branch --set-upstream-to=refs/remotes/<remote>/<branch> <branch>`
 - Add a new branch: `git worktree add --no-track -b <branch> <dir> <commit>`
-- Detect changes: `git status --porcelain`
+- Detect changes: `git status --porcelain --untracked-files=normal`
 - Remove a worktree: `git worktree remove [--force] <dir>`
 - Test whether a branch is reachable:
   `git merge-base --is-ancestor <branch> <target>`
@@ -134,7 +138,25 @@ These details prevent errors that are easy to make:
 - **The default branch of the remote.** The local record is the ref
   `refs/remotes/<remote>/HEAD`, which can be missing or out of date. soto uses
   it only with `--no-fetch`, when the remote reports no default branch, and in
-  `remove`, which never contacts the remote.
+  `remove`, which never contacts the remote. `create` updates the record when
+  the remote reports another default branch, so that `remove` can protect the
+  base branch. Git does not always create the record, for example after
+  `git remote add` and `git push`.
+- **Commands at the same time.** Git fails with `cannot lock ref` when another
+  process updates the same remote-tracking ref during a fetch. soto tries a
+  failed fetch again, up to three attempts in total. Git also fails at once
+  when another process has the lock of the repository's config file. soto tries
+  the commands that write that file for about one second. For the same reason,
+  soto sets the upstream of a tracking branch in a separate command: with
+  `git worktree add --track`, a locked file leaves a branch without an
+  upstream.
+- **A tag with the name of a branch.** Git prefers the tag when both have the
+  same short name. soto passes full ref names, such as `refs/heads/main`, when
+  it resolves the base branch.
+- **Hidden untracked files.** The setting `status.showUntrackedFiles=no` hides
+  untracked files from `git status`, and also from the check of
+  `git worktree remove`, which then deletes them. soto overrides the setting
+  when it looks for changes.
 - **A branch merged by squash.** `git merge-tree --write-tree <base> <branch>`
   prints the tree that a merge would produce. If that tree equals the tree of
   `<base>`, the merge would add nothing, so the branch can be deleted. This

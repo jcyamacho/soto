@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -231,6 +232,11 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 	}
 
 	p, err = cfg.AddRepository(filepath.Base(source), source)
+	if errors.Is(err, config.ErrExists) {
+		if other, ok := registeredMeanwhile(cfg, filepath.Base(source), source); ok {
+			return other, nil
+		}
+	}
 	if errors.Is(err, config.ErrExists) || errors.Is(err, config.ErrInvalidID) {
 		return p, fmt.Errorf("cannot register %s: %w\nregister it under another id with: soto project add --id <id> %s", cfg.Tilde(source), err, source)
 	}
@@ -241,6 +247,30 @@ func (a *app) selectOrRegister(cmd *cobra.Command, cfg *config.Config, projects 
 	logf(a.env.Stderr, "registered project %q at %s", p.ID, cfg.Tilde(p.Path))
 
 	return p, nil
+}
+
+// registeredMeanwhile returns the project of the repository at source when
+// another soto process registered it after this process loaded the projects.
+func registeredMeanwhile(cfg *config.Config, id, source string) (config.Project, bool) {
+	const attempts, pause = 20, 10 * time.Millisecond
+
+	for range attempts {
+		projects, err := cfg.LoadProjects()
+		if err != nil {
+			return config.Project{}, false
+		}
+
+		p, ok := projects.Find(id)
+		if !ok || p.Err == nil {
+			return p, ok && p.Path == source
+		}
+
+		// The other process creates the directory of the project before the
+		// file in it, so the project is invalid for a moment.
+		time.Sleep(pause)
+	}
+
+	return config.Project{}, false
 }
 
 // arrive reports the directory that the shell changes to: on standard output

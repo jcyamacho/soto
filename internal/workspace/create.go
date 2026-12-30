@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -179,6 +180,9 @@ type remoteState struct {
 	configured    bool
 	hasBranch     bool
 	defaultBranch string
+	// baseMissing is true when the remote answered that it does not have the
+	// branch of the key base.
+	baseMissing bool
 }
 
 func inspectRemote(ctx context.Context, r git.Repo, repo config.Project, opts CreateOptions) (remoteState, error) {
@@ -224,6 +228,7 @@ func fetchRemote(ctx context.Context, r git.Repo, repo config.Project, opts Crea
 		configured:    true,
 		hasBranch:     info.Branches[opts.Branch],
 		defaultBranch: info.DefaultBranch,
+		baseMissing:   repo.Base != "" && base == repo.Base && !info.Branches[base],
 	}
 
 	if baseIsDefault {
@@ -242,11 +247,34 @@ func fetchRemote(ctx context.Context, r git.Repo, repo config.Project, opts Crea
 		return remoteState{}, fmt.Errorf("cannot fetch from remote %q: %w", repo.Remote, err)
 	}
 
+	recorded, _ := r.RemoteDefaultBranch(ctx, repo.Remote)
+
 	if state.defaultBranch == "" {
-		state.defaultBranch, _ = r.RemoteDefaultBranch(ctx, repo.Remote)
+		state.defaultBranch = recorded
+
+		return state, nil
+	}
+
+	// remove does not contact the remote, so it needs this record to know the
+	// base branch. A project with the key base does not need it.
+	if repo.Base == "" && state.defaultBranch != recorded {
+		if err := recordDefaultBranch(ctx, r, repo.Remote, state.defaultBranch); err != nil {
+			return remoteState{}, fmt.Errorf("cannot record the default branch of remote %q: %w", repo.Remote, err)
+		}
 	}
 
 	return state, nil
+}
+
+func recordDefaultBranch(ctx context.Context, r git.Repo, remote, branch string) error {
+	// With the option --base, soto does not fetch the default branch, so its
+	// remote-tracking ref can be missing.
+	exists, err := r.RefExists(ctx, git.RemoteRef(remote, branch))
+	if err != nil || !exists {
+		return err
+	}
+
+	return r.SetRemoteDefaultBranch(ctx, remote, branch)
 }
 
 // remoteBaseBranch returns the branch on the remote that the base of a new
@@ -304,24 +332,16 @@ func checkDestination(worktrees []git.Worktree, repo config.Project, dir, branch
 	return false, fmt.Errorf("%s exists and is not a worktree of %s", dir, repo.Path)
 }
 
-// resolveBase returns the ref that a new branch starts from and the commit
-// that the ref names.
-func resolveBase(ctx context.Context, r git.Repo, repo config.Project, baseOption string, remote remoteState) (ref, commit string, err error) {
+// resolveBase returns the name of the base that a new branch starts from, as
+// the report shows it, and the commit that the base names.
+func resolveBase(ctx context.Context, r git.Repo, repo config.Project, baseOption string, remote remoteState) (name, commit string, err error) {
 	hint := fmt.Sprintf("set base in %s or pass --base", repo.File())
 
-	switch {
-	case baseOption != "":
-		ref = baseOption
-	case !remote.configured && repo.Base != "":
-		ref = repo.Base
-	case !remote.configured:
-		ref, _ = r.CurrentBranch(ctx)
-	case repo.Base != "":
-		ref = repo.Remote + "/" + repo.Base
-	case remote.defaultBranch != "":
-		ref = repo.Remote + "/" + remote.defaultBranch
+	if baseOption == "" && remote.baseMissing {
+		return "", "", fmt.Errorf("the base branch %q does not exist on the remote %q; %s", repo.Base, repo.Remote, hint)
 	}
 
+	name, ref := baseRef(ctx, r, repo, baseOption, remote)
 	if ref == "" {
 		return "", "", fmt.Errorf("cannot determine the base of the new branch; %s", hint)
 	}
@@ -332,10 +352,40 @@ func resolveBase(ctx context.Context, r git.Repo, repo config.Project, baseOptio
 	}
 
 	if !ok {
-		return "", "", fmt.Errorf("the base %q does not resolve to a commit; %s", ref, hint)
+		return "", "", fmt.Errorf("the base %q does not resolve to a commit; %s", name, hint)
 	}
 
-	return ref, commit, nil
+	return name, commit, nil
+}
+
+// baseRef returns the name of the base and the ref to resolve. The ref of a
+// branch is a full ref name, because Git prefers a tag when a tag and a branch
+// have the same short name. Both results are empty when there is no base.
+func baseRef(ctx context.Context, r git.Repo, repo config.Project, baseOption string, remote remoteState) (name, ref string) {
+	if baseOption != "" {
+		return baseOption, baseOption
+	}
+
+	branch := repo.Base
+
+	if !remote.configured {
+		if branch == "" {
+			branch, _ = r.CurrentBranch(ctx)
+		}
+
+		if branch == "" {
+			return "", ""
+		}
+
+		return branch, git.LocalRef(branch)
+	}
+
+	branch = cmp.Or(branch, remote.defaultBranch)
+	if branch == "" {
+		return "", ""
+	}
+
+	return repo.Remote + "/" + branch, git.RemoteRef(repo.Remote, branch)
 }
 
 // Execute creates the worktrees, links the files of a group project, and runs

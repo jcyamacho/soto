@@ -47,6 +47,8 @@ conditions:
 - soto can reach the remote. soto asks the remote whether the branch exists
   there and what the default branch is. Then it fetches the base branch and,
   if the remote has it, the branch.
+- The remote has the branch that the `base` key names, when the repository
+  needs a new branch and `--base` is not given.
 - The destination directory is free, or it already is the worktree of the
   branch. A directory is free when it does not exist or is empty.
 - The branch is not checked out in a worktree outside this workspace.
@@ -55,6 +57,14 @@ conditions:
 soto runs the checks of all members at the same time, so the fetches run in
 parallel. If any check fails, soto creates nothing, reports every failed
 check, and exits with code 1.
+
+Without the `base` key, soto also records the default branch that the remote
+reported in `refs/remotes/<remote>/HEAD`, as `git remote set-head` does.
+`soto remove` reads that record.
+
+Several `create` commands can run at the same time in one repository. When a
+fetch or a change of the Git settings collides with another process, soto
+tries it again.
 
 `--no-fetch` skips all contact with the remote, so that `create` works without
 a network connection. soto then uses the remote state that Git already has
@@ -214,24 +224,34 @@ is the local branch `<base>`. Without the `base` key, it is the branch that is
 checked out in the source repository. If the source repository has a detached
 HEAD, there is no base branch, and soto checks only the upstream.
 
+In a repository that has the remote, the base branch is unknown when the
+project has no `base` key and Git has no record of the default branch. This
+can happen, for example, when every `create` used `--no-fetch`. soto then
+keeps the branch, because it could be the base branch. To let soto decide, set
+`base` or run `git remote set-head <remote> --auto`.
+
 The options change this behavior:
 
 - `--keep-branches` keeps every branch.
 - `--delete-branches` deletes every branch, including branches with commits
   that exist nowhere else.
 
-Two rules hold with every option. soto never deletes a branch whose name is
-the name of the base branch. soto never deletes the branch of a member
-worktree that was on another branch than the workspace.
+Three rules hold with every option:
+
+- soto never deletes a branch whose name is the name of the base branch.
+- soto never deletes a branch when the base branch is unknown.
+- soto never deletes the branch of a member worktree that was on another
+  branch than the workspace.
 
 The report shows the decision for each repository:
 
-| Detail                      | Meaning                                    |
-| --------------------------- | ------------------------------------------ |
-| `branch deleted`            | soto deleted the local branch              |
-| `branch kept`               | `--keep-branches` kept the branch          |
-| `branch kept (unmerged)`    | Deleting the branch would lose changes     |
-| `branch kept (base branch)` | The branch has the name of the base branch |
+| Detail                       | Meaning                                    |
+| ---------------------------- | ------------------------------------------ |
+| `branch deleted`             | soto deleted the local branch              |
+| `branch kept`                | `--keep-branches` kept the branch          |
+| `branch kept (unmerged)`     | Deleting the branch would lose changes     |
+| `branch kept (base branch)`  | The branch has the name of the base branch |
+| `branch kept (unknown base)` | soto does not know the base branch         |
 
 ```console
 $ soto remove fix-login spike

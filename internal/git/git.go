@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Error reports a git command that failed.
@@ -80,6 +81,36 @@ func (r Repo) read(ctx context.Context, args ...string) (string, error) {
 
 func (r Repo) write(ctx context.Context, args ...string) (string, error) {
 	return run(ctx, r.Dir, false, args...)
+}
+
+const (
+	// fetchAttempts is how often soto tries a fetch. Git fails when another
+	// process updates the same remote-tracking ref during the fetch, and the
+	// next attempt starts from the updated ref.
+	fetchAttempts = 3
+	// configAttempts is how often soto tries a command that writes the config
+	// file of the repository. Git fails at once when another process has the
+	// lock of that file.
+	configAttempts = 40
+	retryPause     = 25 * time.Millisecond
+)
+
+// writeShared runs a command that can collide with another git process in the
+// same repository, and tries it again when it fails.
+func (r Repo) writeShared(ctx context.Context, attempts int, args ...string) error {
+	_, err := r.write(ctx, args...)
+
+	for range attempts - 1 {
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+
+		time.Sleep(retryPause)
+
+		_, err = r.write(ctx, args...)
+	}
+
+	return err
 }
 
 // answer turns the result of a git command that reports "no" with exit code 1
@@ -204,7 +235,7 @@ func (r Repo) Fetch(ctx context.Context, remote string, branches ...string) erro
 		return nil
 	}
 
-	if _, err := r.write(ctx, fetchArgs(remote, branches)...); err != nil {
+	if err := r.fetch(ctx, remote, branches); err != nil {
 		return err
 	}
 
@@ -227,18 +258,18 @@ func (r Repo) Fetch(ctx context.Context, remote string, branches ...string) erro
 	// A clone made with --single-branch or --depth fetches only its
 	// configured branches, so the fetch above created no ref for the others.
 	for _, branch := range missing {
-		if _, err := r.write(ctx, "remote", "set-branches", "--add", remote, branch); err != nil {
+		if err := r.writeShared(ctx, configAttempts, "remote", "set-branches", "--add", remote, branch); err != nil {
 			return err
 		}
 	}
 
-	_, err := r.write(ctx, fetchArgs(remote, missing)...)
-
-	return err
+	return r.fetch(ctx, remote, missing)
 }
 
-func fetchArgs(remote string, branches []string) []string {
-	return append([]string{"fetch", "--quiet", remote}, branches...)
+func (r Repo) fetch(ctx context.Context, remote string, branches []string) error {
+	args := append([]string{"fetch", "--quiet", remote}, branches...)
+
+	return r.writeShared(ctx, fetchAttempts, args...)
 }
 
 // LocalRef returns the full ref name of a local branch.
@@ -276,12 +307,25 @@ func (r Repo) RemoteDefaultBranch(ctx context.Context, remote string) (string, b
 	return strings.CutPrefix(out, RemoteRef(remote, ""))
 }
 
+// SetRemoteDefaultBranch records the default branch of the remote locally. The
+// remote-tracking ref of the branch must exist.
+func (r Repo) SetRemoteDefaultBranch(ctx context.Context, remote, branch string) error {
+	_, err := r.write(ctx, "remote", "set-head", remote, branch)
+
+	return err
+}
+
 // CurrentBranch returns the branch that is checked out in Dir. The boolean is
 // false when HEAD is detached.
 func (r Repo) CurrentBranch(ctx context.Context) (string, bool) {
-	out, err := r.read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	// The option --short would print "heads/<branch>" when a tag has the same
+	// name.
+	out, err := r.read(ctx, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return "", false
+	}
 
-	return out, err == nil
+	return strings.CutPrefix(out, LocalRef(""))
 }
 
 // AddWorktree adds a worktree at dir for an existing local branch.
@@ -294,9 +338,16 @@ func (r Repo) AddWorktree(ctx context.Context, dir, branch string) error {
 // AddTrackingWorktree adds a worktree at dir on a new local branch that tracks
 // the branch with the same name on the remote.
 func (r Repo) AddTrackingWorktree(ctx context.Context, dir, branch, remote string) error {
-	_, err := r.write(ctx, "worktree", "add", "--track", "-b", branch, dir, remote+"/"+branch)
+	start := RemoteRef(remote, branch)
 
-	return err
+	// With --track, Git writes the upstream to the config file in the same
+	// command. If that file is locked, the command fails after it created the
+	// branch, and a second attempt cannot create it again.
+	if err := r.AddNewBranchWorktree(ctx, dir, branch, start); err != nil {
+		return err
+	}
+
+	return r.writeShared(ctx, configAttempts, "branch", "--quiet", "--set-upstream-to="+start, branch)
 }
 
 // AddNewBranchWorktree adds a worktree at dir on a new branch that starts at
@@ -323,7 +374,9 @@ func (r Repo) RemoveWorktree(ctx context.Context, dir string, force bool) error 
 // IsDirty reports whether the worktree at Dir has uncommitted changes or
 // untracked files.
 func (r Repo) IsDirty(ctx context.Context) (bool, error) {
-	out, err := r.read(ctx, "status", "--porcelain")
+	// The option overrides status.showUntrackedFiles, which can hide untracked
+	// files that a removal would delete.
+	out, err := r.read(ctx, "status", "--porcelain", "--untracked-files=normal")
 
 	return out != "", err
 }

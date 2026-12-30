@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,6 +125,23 @@ func (w *world) runContext(ctx context.Context, dir string, args ...string) resu
 	})
 
 	return result{stdout: stdout.String(), stderr: stderr.String(), code: code}
+}
+
+// createInParallel runs soto create for the branches parallel-0, parallel-1,
+// and so on at the same time, and returns the results in that order.
+func (w *world) createInParallel(dir string, count int) []result {
+	w.t.Helper()
+
+	results := make([]result, count)
+	var wg sync.WaitGroup
+
+	for i := range count {
+		wg.Go(func() { results[i] = w.run(dir, "create", fmt.Sprintf("parallel-%d", i)) })
+	}
+
+	wg.Wait()
+
+	return results
 }
 
 // ok runs soto and fails the test when the exit code is not 0.

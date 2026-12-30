@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -276,6 +277,88 @@ func TestCreateRefusesInvalidProjectPath(t *testing.T) {
 		wantContains(t, res.stderr, reason)
 		wantEqual(t, exists(w.workspace("broken")), false)
 	}
+}
+
+func TestCreateRefusesConfiguredBaseThatRemoteDeleted(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	w.push(remote, "develop", "develop.txt")
+	api := w.clone(remote, "code/api")
+	w.setBase("api", api, "develop")
+	git(t, remote, "branch", "-D", "develop")
+
+	res := w.fails(1, api, "create", "x")
+
+	wantContains(t, res.stderr, `the base branch "develop" does not exist on the remote "origin"`)
+	wantEqual(t, hasBranch(api, "x"), false)
+
+	// A branch that exists needs no base.
+	git(t, api, "branch", "existing")
+	w.ok(api, "create", "existing")
+}
+
+func TestCreateWithoutRemoteIgnoresTagWithTheNameOfTheBase(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	git(t, local, "tag", "main")
+	commitFile(t, local, "second.txt")
+
+	res := w.ok(local, "create", "from-current")
+
+	wantContains(t, res.stderr, "local  created  from-current from main")
+	wantEqual(t, exists(w.workspace("local", "from-current", "second.txt")), true)
+
+	w.setBase("local", local, "main")
+	w.ok(local, "create", "from-key")
+
+	wantEqual(t, exists(w.workspace("local", "from-key", "second.txt")), true)
+	wantContains(t, w.ok(local, "remove", "from-key").stderr, "branch deleted")
+}
+
+func TestCreateInParallelFetchesNewCommits(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+	w.ok(api, "project", "add")
+	w.push(remote, "main", "new.txt")
+
+	for i, res := range w.createInParallel(api, 6) {
+		wantEqual(t, res.code, 0)
+		wantEqual(t, res.stderr, fmt.Sprintf("api  created  parallel-%d from origin/main\n", i))
+	}
+}
+
+func TestCreateInParallelTracksRemoteBranches(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	const count = 6
+
+	for i := range count {
+		git(t, remote, "branch", fmt.Sprintf("parallel-%d", i), "main")
+	}
+
+	// This clone also has to change its fetch settings for each branch.
+	api := w.clone(remote, "code/api", "--single-branch")
+	w.ok(api, "project", "add")
+
+	for i, res := range w.createInParallel(api, count) {
+		branch := fmt.Sprintf("parallel-%d", i)
+		wantEqual(t, res.stderr, fmt.Sprintf("api  tracked  %s from origin/%s\n", branch, branch))
+		wantEqual(t, git(t, api, "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch), "refs/remotes/origin/"+branch)
+	}
+}
+
+func TestCreateInParallelRegistersRepositoryOnce(t *testing.T) {
+	w := newWorld(t)
+	local := w.localRepo("local")
+	registered := 0
+
+	for _, res := range w.createInParallel(local, 6) {
+		wantEqual(t, res.code, 0)
+		registered += strings.Count(res.stderr, "registered project")
+	}
+
+	wantEqual(t, registered, 1)
 }
 
 func TestCreateNoFetchUsesLocalRemoteState(t *testing.T) {

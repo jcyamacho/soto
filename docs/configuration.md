@@ -80,7 +80,8 @@ Rules:
   Without it, a new branch starts from the default branch of the remote. In a
   repository that has no remote with the configured name, `base` is the name
   of a local branch, and its default is the branch that is checked out in the
-  source repository.
+  source repository. `soto create` fails when it needs the base and the remote
+  no longer has that branch.
 - `members` must contain at least one id, and no id twice. The order of
   `members` is the order in which soto processes the repositories.
 - Every member must be the id of a registered repository project.

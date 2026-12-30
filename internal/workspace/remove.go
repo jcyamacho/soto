@@ -252,6 +252,8 @@ func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch s
 		return false, "kept (base branch)", nil
 	case policy == BranchesKeep:
 		return false, "kept", nil
+	case base.unknown:
+		return false, "kept (unknown base)", nil
 	case policy == BranchesDelete:
 		return true, "deleted", nil
 	}
@@ -268,13 +270,16 @@ func decideBranch(ctx context.Context, r git.Repo, repo config.Project, branch s
 	return true, "deleted", nil
 }
 
-// baseBranch is the branch that remove compares a branch with. Both fields
-// are empty when soto cannot determine it.
+// baseBranch is the branch that remove compares a branch with. It is empty
+// when a repository without a remote has a detached HEAD and no key base.
 type baseBranch struct {
 	branch string
 	// ref is the full ref name. It is a local branch when the repository has
 	// no remote.
 	ref string
+	// unknown is true when the repository has a remote and nothing names its
+	// default branch, so any branch can be the base branch.
+	unknown bool
 }
 
 func findBase(ctx context.Context, r git.Repo, repo config.Project) (baseBranch, error) {
@@ -294,7 +299,7 @@ func findBase(ctx context.Context, r git.Repo, repo config.Project) (baseBranch,
 	}
 
 	if branch == "" {
-		return baseBranch{}, nil
+		return baseBranch{unknown: hasRemote}, nil
 	}
 
 	if !hasRemote {

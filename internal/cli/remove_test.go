@@ -227,3 +227,59 @@ func TestRemoveNeverDeletesBaseBranch(t *testing.T) {
 	wantContains(t, res.stderr, "api  removed  main, branch kept (base branch)")
 	wantEqual(t, hasBranch(api, "main"), true)
 }
+
+func TestRemoveNeverDeletesDefaultBranchThatGitDidNotRecord(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	git(t, api, "remote", "set-head", "origin", "--delete")
+	git(t, api, "switch", "--quiet", "--detach")
+	w.ok(api, "create", "main")
+	w.ok(api, "create", "unchanged")
+
+	res := w.ok(api, "remove", "main", "unchanged")
+
+	wantContains(t, res.stderr, "api  removed  main, branch kept (base branch)")
+	wantContains(t, res.stderr, "api  removed  unchanged, branch deleted")
+	wantEqual(t, hasBranch(api, "main"), true)
+}
+
+func TestRemoveNeverDeletesDefaultBranchThatChangedOnRemote(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+	w.push(remote, "trunk", "trunk.txt")
+	git(t, remote, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	w.ok(api, "create", "trunk")
+
+	res := w.ok(api, "remove", "--delete-branches", "trunk")
+
+	wantContains(t, res.stderr, "api  removed  trunk, branch kept (base branch)")
+	wantEqual(t, hasBranch(api, "trunk"), true)
+}
+
+func TestRemoveKeepsBranchWhenBaseIsUnknown(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	git(t, api, "remote", "set-head", "origin", "--delete")
+	git(t, api, "switch", "--quiet", "--detach")
+	w.ok(api, "create", "--no-fetch", "main")
+
+	res := w.ok(api, "remove", "--delete-branches", "main")
+
+	wantContains(t, res.stderr, "api  removed  main, branch kept (unknown base)")
+	wantEqual(t, hasBranch(api, "main"), true)
+}
+
+func TestRemoveRefusesUntrackedFilesThatGitConfigHides(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	git(t, api, "config", "status.showUntrackedFiles", "no")
+	w.ok(api, "create", "x")
+	notes := w.workspace("api", "x", "notes.txt")
+	writeFile(t, notes, "mine\n", 0o644)
+
+	res := w.fails(1, api, "remove", "x")
+
+	wantContains(t, res.stderr, "uncommitted changes or untracked files")
+	wantEqual(t, exists(notes), true)
+}
