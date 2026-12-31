@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -98,14 +97,10 @@ type RemoteInfo struct {
 
 // run runs git with one variable added to its environment.
 func (r Repo) run(ctx context.Context, variable string, args ...string) (string, error) {
-	environ := r.Environ
-	if environ == nil {
-		environ = os.Environ()
-	}
-
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = r.Dir
-	cmd.Env = append(slices.Clone(environ), variable)
+	cmd.Env = r.Environ
+	cmd.Env = append(cmd.Environ(), variable)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

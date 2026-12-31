@@ -82,37 +82,6 @@ type app struct {
 	workspaces workspace.Manager
 }
 
-// Main runs soto with the surroundings of the process and returns the exit
-// code.
-func Main(ctx context.Context) int {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		logf(os.Stderr, "soto: %v", err)
-
-		return 1
-	}
-
-	dir, err := os.Getwd()
-	if err != nil {
-		logf(os.Stderr, "soto: %v", err)
-
-		return 1
-	}
-
-	env := Env{
-		Args:    os.Args[1:],
-		Stdin:   os.Stdin,
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
-		Environ: os.Environ(),
-		Dir:     dir,
-		Home:    home,
-		Pick:    terminalPicker(os.Stdin),
-	}
-
-	return Run(ctx, env)
-}
-
 // Run runs one soto command and returns the exit code.
 func Run(ctx context.Context, env Env) int {
 	a := &app{

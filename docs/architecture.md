@@ -135,8 +135,9 @@ receives the struct and does the work, without access to cobra.
 `cli.Run` takes everything from its surroundings through one `cli.Env` value:
 the arguments, the streams, the environment, the current directory, the home
 directory, and the picker function. `cli.Main` builds that value from the
-process. Tests build it themselves, so they run commands inside the test
-process without changing global state.
+process, and the linter forbids other code to read the process. Tests build the
+value themselves, so they run commands inside the test process without changing
+global state.
 
 soto reads its own variables from `Env.Environ`, and gives the same environment
 without `SOTO_CD_FILE` to every program that it starts, git included. Only the
@@ -315,6 +316,9 @@ release build can set it with
 | `github.com/ktr0731/go-fuzzyfinder` | The picker of `soto switch`      |
 | `golang.org/x/term`                 | Detecting a terminal             |
 
+`.golangci.yml` lists the packages that each package of soto can import. A new
+module therefore needs an entry there and in this table.
+
 ## Checks
 
 `mise.toml` pins the versions of Go, golangci-lint, and svu, and defines the
@@ -332,17 +336,31 @@ mise run check    # lint, test, and build
 | `build` | `go build ./...`      | That every package compiles                |
 | `check` | The three tasks above | Everything that a change must pass         |
 
-`.golangci.yml` configures the linter. Besides the default linters and the
-`gofmt` formatter, it enables these linters:
+`.golangci.yml` configures the linter. Besides the default linters, it enables
+linters for these rules:
 
-- `depguard` checks the import rules between packages.
-- `errorlint` finds comparisons and type assertions that miss a wrapped error.
-- `exhaustive` finds a `switch` that does not name every constant of a type. A
-  new state therefore cannot get the text of another one by accident.
-- `gocritic` and `revive` check style and common mistakes.
-- `modernize` finds code that a newer Go feature makes simpler.
-- `unparam` finds parameters and results that no caller needs.
-- `usetesting` checks that tests use the helpers of the `testing` package.
+- **Imports.** `depguard` allows each package only the imports in its list.
+- **Global state.** `forbidigo` forbids the arguments, the streams, and the
+  environment of the process outside `cli.Main`. `gochecknoglobals` and
+  `gochecknoinits` forbid global variables and `init` functions, and `reassign`
+  forbids changes to the variables of other packages.
+- **Errors.** `errorlint` finds comparisons and type assertions that miss a
+  wrapped error. `nilerr`, `nilnesserr`, and `nilnil` find a function that hides
+  an error or returns no result and no error. `errname` checks the names of
+  error types and values.
+- **States.** `exhaustive` finds a `switch` that does not name every constant of
+  a type. A new state therefore cannot get the text of another one by accident.
+- **Interrupts.** `noctx` and `fatcontext` check that every program that soto
+  starts gets the context, so that an interrupt reaches it.
+- **Unneeded code.** `modernize` finds code that a newer Go feature makes
+  simpler. `unparam`, `unconvert`, and `wastedassign` find parameters, type
+  conversions, and assignments without a use.
+- **Common mistakes.** `gocritic`, `revive`, `makezero`, and `recvcheck` find
+  them in the code, and `usetesting` in the tests.
+- **Exceptions.** `nolintlint` requires that a `//nolint` comment names the
+  linter and gives the reason.
+- **Format.** `gofumpt` and `gci` format the code and the imports, and
+  `nlreturn` requires an empty line before `return`.
 
 The GitHub Actions workflow `.github/workflows/check.yml` runs
 `mise run check` for every pull request to `main` and every push to `main`. It

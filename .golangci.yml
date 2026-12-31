@@ -3,56 +3,140 @@ version: "2"
 linters:
   enable:
     - depguard
+    - errname
     - errorlint
     - exhaustive
+    - fatcontext
+    - forbidigo
+    - gochecknoglobals
+    - gochecknoinits
     - gocritic
+    - makezero
     - modernize
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - nlreturn
+    - noctx
+    - nolintlint
+    - reassign
+    - recvcheck
     - revive
+    - unconvert
     - unparam
     - usetesting
+    - wastedassign
 
   settings:
+    # Each package lists every import that is not in the standard library. A
+    # package also lists itself, because its external tests import it.
     depguard:
       rules:
+        main:
+          files:
+            - "$all"
+            - "!**/internal/**"
+          list-mode: strict
+          allow:
+            - $gostd
+            - "github.com/jcyamacho/soto/internal/cli$"
         git:
           files:
             - "**/internal/git/*.go"
             - "**/internal/git/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/jcyamacho/soto/"
-              desc: "git may not import other packages in this module"
+          list-mode: strict
+          allow:
+            - $gostd
+            - "github.com/jcyamacho/soto/internal/git$"
         config:
           files:
             - "**/internal/config/*.go"
             - "**/internal/config/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/jcyamacho/soto/"
-              desc: "config may not import other packages in this module"
+          list-mode: strict
+          allow:
+            - $gostd
+            - "github.com/BurntSushi/toml$"
+            - "github.com/jcyamacho/soto/internal/config$"
         workspace:
           files:
             - "**/internal/workspace/*.go"
             - "**/internal/workspace/**/*.go"
-          list-mode: lax
+          list-mode: strict
           allow:
+            - $gostd
             - "github.com/jcyamacho/soto/internal/config$"
             - "github.com/jcyamacho/soto/internal/git$"
-          deny:
-            - pkg: "github.com/jcyamacho/soto/"
-              desc: "workspace may only import internal/config and internal/git from this module"
+            - "github.com/jcyamacho/soto/internal/workspace$"
         cli:
           files:
             - "**/internal/cli/*.go"
             - "**/internal/cli/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/jcyamacho/soto/internal/git"
-              desc: "cli may not run git; internal/workspace owns the Git operations"
+          list-mode: strict
+          allow:
+            - $gostd
+            - "github.com/ktr0731/go-fuzzyfinder$"
+            - "github.com/spf13/cobra$"
+            - "golang.org/x/term$"
+            - "github.com/jcyamacho/soto/internal/cli$"
+            - "github.com/jcyamacho/soto/internal/config$"
+            - "github.com/jcyamacho/soto/internal/workspace$"
+    errcheck:
+      check-type-assertions: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^os\.(Args|Stdin|Stdout|Stderr|Environ|Getenv|LookupEnv|Getwd|UserHomeDir|Exit)$'
+          msg: only cli.Main reads the process; take the value from cli.Env
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+        - opinionated
+        - experimental
+      # soto passes small structs by value, and never in a hot path.
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
+    govet:
+      enable-all: true
+      disable:
+        # The order of the fields follows their meaning, not their size.
+        - fieldalignment
+        # A new err in an inner scope is idiomatic.
+        - shadow
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    staticcheck:
+      checks:
+        - all
     usetesting:
       context-background: true
       context-todo: true
 
+  exclusions:
+    rules:
+      - path: ^(main|internal/cli/main)\.go$
+        linters:
+          - forbidigo
+      - path: _test\.go$
+        linters:
+          - forbidigo
+          - noctx
+
+# The defaults hide the findings after the first ones.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 formatters:
   enable:
-    - gofmt
+    - gci
+    - gofumpt
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule

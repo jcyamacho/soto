@@ -184,7 +184,7 @@ func TestProjects(t *testing.T) {
 
 	wantInvalid := []struct{ id, workspacesDir, err string }{
 		{"-bad", "/home/me/soto/-bad", "is not a valid project id"},
-		{"broken", "/home/me/work/broken", `member "relative": ` + filepath.Join(dir, "projects/relative/project.toml")},
+		{"broken", "/home/me/work/broken", `member "relative": ` + filepath.Join(dir, "projects", "relative", "project.toml")},
 		{"nested", "/home/me/soto/nested", "must be a repository project"},
 		{"orphan", "/home/me/soto/orphan", `project "nobody" is not registered`},
 		{"relative", "/home/me/soto/relative", "must be absolute or start with ~"},
