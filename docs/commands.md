@@ -455,6 +455,9 @@ Opens the setup script or the teardown script of a project in the editor named b
 a template and makes it executable. A group project has its own templates. Each
 template documents the `SOTO_*` variables and contains commented examples.
 
+The editor setting is one shell command. It can contain options, such as
+`code --wait`, and can start with variables, such as `NAME=value vim`.
+
 The editor gets the environment of soto, except `SOTO_CD_FILE`. When soto
 receives an interrupt or a termination signal, it sends `SIGTERM` to the
 editor and waits up to 5 seconds for it to end. After that time soto kills the

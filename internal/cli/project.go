@@ -282,8 +282,10 @@ func (a *app) edit(ctx context.Context, file string) error {
 	runner.Stdin = a.env.Stdin
 
 	// The shell splits the editor setting, which can contain options such as
-	// "code --wait".
-	if err := runner.Run(ctx, a.env.Dir, nil, "sh", "-c", editor+` "$1"`, "sh", file); err != nil {
+	// "code --wait". With exec, the editor replaces the shell and gets the
+	// signal that ends it. With env, the setting can start with a variable.
+	command := "exec env " + editor + ` "$1"`
+	if err := runner.Run(ctx, a.env.Dir, nil, "sh", "-c", command, "sh", file); err != nil {
 		return fmt.Errorf("editor %q: %w", editor, err)
 	}
 

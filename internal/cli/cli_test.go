@@ -33,7 +33,7 @@ func TestProgramsGetTheEnvironmentOfTheRun(t *testing.T) {
 	seen := filepath.Join(w.home, "seen")
 	w.env["HOME"] = w.home
 	w.env["SOTO_CD_FILE"] = filepath.Join(w.home, "cd")
-	w.env["EDITOR"] = `echo "$HOME|${SOTO_CD_FILE-unset}" > "$HOME/seen"; true`
+	w.env["EDITOR"] = `FILE=seen sh -c 'echo "$HOME|${SOTO_CD_FILE-unset}" > "$HOME/$FILE"'`
 	w.ok(api, "project", "setup")
 	wantEqual(t, readFile(t, seen), w.home+"|unset\n")
 
