@@ -73,32 +73,32 @@ func TestProjectListShowsRepositoryThatSotoCannotUse(t *testing.T) {
 }
 
 func TestProjectScriptCommandsCreateScriptFromTemplate(t *testing.T) {
-	for command, title := range map[string]string{
-		"setup":    "# Setup script for new worktrees of this project.",
-		"teardown": "# Teardown script for worktrees of this project.",
-	} {
-		t.Run(command, func(t *testing.T) {
+	cases := []struct{ project, command, title string }{
+		{"api", "setup", "# Setup script for new worktrees of this project."},
+		{"api", "teardown", "# Teardown script for worktrees of this project."},
+		{"checkout", "setup", "# Setup script for new workspaces of this group project."},
+		{"checkout", "teardown", "# Teardown script for workspaces of this group project."},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.project+" "+tc.command, func(t *testing.T) {
 			w := newWorld(t)
-			api := w.repo("api")
-			w.group(api)
+			w.group(w.repo("api"))
 			w.env["EDITOR"] = "true"
 
-			w.ok(api, "project", command)
+			w.ok(w.home, "project", tc.command, "-p", tc.project)
 
-			script := filepath.Join(w.config, "projects", "api", command)
-			wantContains(t, readFile(t, script), title)
+			script := filepath.Join(w.config, "projects", tc.project, tc.command)
+			wantContains(t, readFile(t, script), tc.title)
 
 			// Each template works without changes.
-			w.ok(api, "create", "x")
-			w.ok(api, "remove", "x")
+			w.ok(w.home, "create", "-p", tc.project, "x")
+			w.ok(w.home, "remove", "-p", tc.project, "x")
 
 			// An existing script stays as it is.
 			writeFile(t, script, "#!/bin/sh\n", 0o755)
-			w.ok(api, "project", command)
+			w.ok(w.home, "project", tc.command, "-p", tc.project)
 			wantEqual(t, readFile(t, script), "#!/bin/sh\n")
-
-			res := w.fails(1, w.home, "project", command, "-p", "checkout")
-			wantContains(t, res.stderr, "group project")
 		})
 	}
 }

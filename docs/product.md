@@ -63,7 +63,6 @@ needs a decision record before any code:
 - Clone repositories
 - Print structured output, such as JSON
 - Use a bare repository as the source repository of a project
-- Run a setup or teardown script for a group project
 - Run on Windows
 
 ## Does a new capability belong in soto?

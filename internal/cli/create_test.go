@@ -656,3 +656,85 @@ func TestCreateRunsFailedSetupScriptAgainOnRequest(t *testing.T) {
 	wantContains(t, res.stderr, "api  exists   x")
 	wantEqual(t, exists(done), true)
 }
+
+func TestCreateRunsGroupSetupScriptAfterTheMembers(t *testing.T) {
+	w := newWorld(t)
+	w.group(w.repo("api"), w.repo("web"))
+	log := filepath.Join(w.home, "setup.log")
+
+	for _, id := range []string{"api", "web"} {
+		w.script(id, "setup", "echo $SOTO_PROJECT >> '"+log+"'")
+	}
+
+	w.script("checkout", "setup", "test -d api && test -d web || exit 1\n"+
+		"echo \"$SOTO_PROJECT|$SOTO_BRANCH|$SOTO_WORKSPACE|$PWD|${SOTO_SOURCE-unset}|${SOTO_WORKTREE-unset}\" >> '"+log+"'\n"+
+		"echo from-script")
+
+	w.ok(w.home, "create", "-p", "checkout", "--no-setup", "skipped")
+	wantEqual(t, exists(log), false)
+
+	res := w.ok(w.home, "create", "-p", "checkout", "x")
+
+	dir := w.workspace("checkout", "x")
+	wantEqual(t, res.stdout, dir+"\n")
+	wantContains(t, res.stderr, "from-script")
+
+	want := "api\nweb\n" + strings.Join([]string{"checkout", "x", dir, dir, "unset", "unset"}, "|") + "\n"
+	wantEqual(t, readFile(t, log), want)
+
+	// The scripts do not run again for a complete workspace.
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	wantEqual(t, readFile(t, log), want)
+}
+
+func TestCreateRunsGroupSetupScriptOnlyWhenEveryMemberIsReady(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group(api, web)
+	done := filepath.Join(w.home, "done")
+	w.script("checkout", "setup", "touch '"+done+"'")
+
+	// The lock makes Git fail when it creates the branch.
+	lock := filepath.Join(web, ".git", "refs", "heads", "x.lock")
+	writeFile(t, lock, "", 0o644)
+	w.fails(1, w.home, "create", "-p", "checkout", "x")
+	wantEqual(t, exists(done), false)
+
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+
+	w.script("web", "setup", "exit 3")
+	w.fails(1, w.home, "create", "-p", "checkout", "x")
+	wantEqual(t, exists(done), false)
+
+	w.script("web", "setup", "exit 0")
+	w.ok(w.home, "create", "-p", "checkout", "--setup", "x")
+	wantEqual(t, exists(done), true)
+}
+
+func TestCreateReportsFailedGroupSetupScript(t *testing.T) {
+	w := newWorld(t)
+	w.group(w.repo("api"))
+	w.script("checkout", "setup", "exit 3")
+
+	res := w.fails(1, w.home, "create", "-p", "checkout", "x")
+
+	wantEqual(t, res.stdout, "")
+	wantContains(t, res.stderr, "checkout  setup-failed  ")
+	wantContains(t, res.stderr, "exit status 3; run it again with: soto create -p checkout --setup x")
+}
+
+func TestScriptsOfRepositoryProjectRunOnce(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "project", "add")
+	log := filepath.Join(w.home, "scripts.log")
+	w.script("api", "setup", "echo setup >> '"+log+"'")
+	w.script("api", "teardown", "echo teardown >> '"+log+"'")
+
+	w.ok(api, "create", "x")
+	w.ok(api, "remove", "x")
+
+	wantEqual(t, readFile(t, log), "setup\nteardown\n")
+}

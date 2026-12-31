@@ -143,13 +143,18 @@ is new in this run, one after another, in the order of `members`. With
 `--setup`, soto runs the scripts also in the worktrees that already exist.
 `--no-setup` skips the scripts.
 
+After these scripts, soto runs the setup script of the group project once, in
+the workspace directory. It does so when at least one worktree is new in this
+run, or with `--setup`. soto does not run it when the worktree or the setup
+script of a member failed in this run.
+
 A script that is not executable or that exits with an error is reported as
 `setup-failed`. soto continues with the other scripts and exits with code 1.
 The worktree stays, and the next `create` reports it as `exists` and does not
 run the script. To run it again, use `soto create --setup <branch>`. The report
 of the failure contains that command.
 
-See [Configuration](configuration.md#setup-script) for both features.
+See [Configuration](configuration.md#setup-script) for these features.
 
 ### Result
 
@@ -228,18 +233,26 @@ files.
 
 ### Step 2: tear down
 
-soto runs the teardown script of each repository in its worktree. It runs the
-scripts of a group workspace one after another, in the opposite order of
-`members`, before it removes the first worktree. `--no-teardown` skips the
-scripts, and `--force` does not.
+For a group project, soto first runs the teardown script of the group project
+once, in the workspace directory.
+
+Then soto runs the teardown script of each repository in its worktree. It runs
+the scripts of a group workspace one after another, in the opposite order of
+`members`, before it removes the first worktree. `--no-teardown` skips all of
+these scripts, and `--force` does not.
 
 A script that is not executable or that exits with an error is reported as
-`teardown-failed`. soto keeps the worktree and the branch of that repository,
-continues with the others, and exits with code 1. Running the same command again
-runs the script again and completes the removal.
+`teardown-failed`, and soto exits with code 1:
 
-soto does not run the script when the directory of the worktree was deleted,
-because the script has no place to run.
+- When the script of a repository fails, soto keeps the worktree and the branch
+  of that repository, and continues with the others.
+- When the script of the group project fails, soto runs no other script in that
+  workspace and removes nothing from it. soto continues with the next workspace.
+
+Running the same command again runs the scripts again and completes the removal.
+
+soto does not run the script of a repository when the directory of its worktree
+was deleted, because the script has no place to run.
 
 See [Configuration](configuration.md#teardown-script) for the script.
 
@@ -255,7 +268,10 @@ the failure, and exits with code 1. The directory of a group workspace stays
 when a member failed. Running the same command again completes the removal.
 
 Without `--force`, a worktree also stays when it has new changes or untracked
-files since the check, for example files that the teardown script created.
+files since the check, for example files that the teardown script created. The
+directory of a group workspace also stays when it has new files, but soto has
+already removed its worktrees. soto then no longer finds the workspace, so the
+user must delete the directory.
 
 ### Branches
 
@@ -434,17 +450,15 @@ soto project setup [-p <project>]
 soto project teardown [-p <project>]
 ```
 
-Opens the setup script or the teardown script of a repository project in the
-editor named by `$VISUAL` or `$EDITOR`. If the script does not exist, soto first
-creates it from a template and makes it executable. Each template documents the
-`SOTO_*` variables and contains commented examples.
+Opens the setup script or the teardown script of a project in the editor named by
+`$VISUAL` or `$EDITOR`. If the script does not exist, soto first creates it from
+a template and makes it executable. A group project has its own templates. Each
+template documents the `SOTO_*` variables and contains commented examples.
 
 The editor gets the environment of soto, except `SOTO_CD_FILE`. When soto
 receives an interrupt or a termination signal, it sends `SIGTERM` to the
 editor and waits up to 5 seconds for it to end. After that time soto kills the
 editor.
-
-The command fails for a group project.
 
 ## `soto shell init`
 

@@ -88,10 +88,13 @@ need:
 - `Target` and `Workspace.Exec` implement `soto exec`.
 - `Branches` lists the branches that the completions offer.
 
-The functions `AddSetupScript` and `AddTeardownScript` create a script from its
-template. The templates document the `SOTO_*` variables, so they are in the same
-package as the code that sets them. That code is the type `worktreeScript`,
-which runs both kinds of script, so both get the same environment.
+The functions `AddSetupScript` and `AddTeardownScript` create a script from the
+template for the form of the project. The templates document the `SOTO_*`
+variables, so they are in the same package as the code that sets them. That code
+is in two types. A `worktreeScript` belongs to a repository and runs in one
+worktree. A `groupScript` belongs to a group project and runs in the workspace
+directory. Each type runs both setup and teardown scripts, so both get the same
+environment.
 
 The type `source` is a source repository together with the rules that choose
 its remote and its base branch. `create` starts a new branch from that base, and
@@ -154,7 +157,7 @@ written so that a second run completes the first one: `create` reports an
 existing worktree as `exists`, and `remove` skips a member worktree that is
 already gone. The exception is a setup script that failed: `create` runs it
 again only with `--setup`. A teardown script that failed runs again, because
-`remove` keeps its worktree.
+`remove` keeps its worktree, or the whole workspace for a group project.
 
 The check of `create` contacts the remote, so `PlanCreate` runs the check of
 each member in its own goroutine and collects the results in member order.

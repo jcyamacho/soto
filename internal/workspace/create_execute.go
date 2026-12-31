@@ -21,9 +21,9 @@ type CreateReporter interface {
 	// LinksFailed reports that soto could not link the files of the group
 	// project.
 	LinksFailed(err error)
-	// SetupFailed reports the setup script of one repository. The error is a
-	// SetupError.
-	SetupFailed(repoID string, err error)
+	// SetupFailed reports the setup script of one repository or of the group
+	// project. The error is a SetupError.
+	SetupFailed(projectID string, err error)
 }
 
 // CreateResult is what create did to get the worktree of one repository.
@@ -50,8 +50,26 @@ func (p *CreatePlan) Execute(ctx context.Context, runner Runner, reporter Create
 		}
 	}
 
-	var failures []error
+	toSetUp, worktreesErr := p.addWorktrees(ctx, reporter)
+	linksErr := p.linkGroupFiles(reporter)
+	membersErr := p.setUpMembers(ctx, runner, reporter, toSetUp)
+
+	var groupErr error
+
+	// The setup of the group project uses every member, so each one must be
+	// ready. The script is due when the setup of a member is.
+	if p.project.Group && len(toSetUp) > 0 && worktreesErr == nil && membersErr == nil {
+		groupErr = p.setUpGroup(ctx, runner, reporter)
+	}
+
+	return errors.Join(worktreesErr, linksErr, membersErr, groupErr)
+}
+
+// addWorktrees gets the worktree of every member. It returns the members whose
+// setup script must run, and an error that joins every failure.
+func (p *CreatePlan) addWorktrees(ctx context.Context, reporter CreateReporter) ([]memberPlan, error) {
 	var toSetUp []memberPlan
+	var failures []error
 
 	for _, member := range p.members {
 		err := p.addWorktree(ctx, member)
@@ -75,31 +93,59 @@ func (p *CreatePlan) Execute(ctx context.Context, runner Runner, reporter Create
 		}
 	}
 
-	if p.project.Group {
-		filesDir := p.project.FilesDir()
+	return toSetUp, errors.Join(failures...)
+}
 
-		skipped, err := linkFiles(filesDir, p.Dir)
-		for _, name := range skipped {
-			reporter.LinkSkipped(filepath.Join(p.Dir, name), filepath.Join(filesDir, name))
-		}
-
-		if err != nil {
-			reporter.LinksFailed(err)
-
-			failures = append(failures, err)
-		}
+// linkGroupFiles links the files of a group project into the workspace
+// directory. It does nothing for a repository project.
+func (p *CreatePlan) linkGroupFiles(reporter CreateReporter) error {
+	if !p.project.Group {
+		return nil
 	}
 
-	for _, member := range toSetUp {
-		if err := p.runSetup(ctx, runner, member); err != nil {
-			err = &SetupError{ProjectID: p.project.ID, Branch: p.branch, Err: err}
-			reporter.SetupFailed(member.source.ID, err)
+	filesDir := p.project.FilesDir()
 
-			failures = append(failures, fmt.Errorf("%s: %w", member.source.ID, err))
+	skipped, err := linkFiles(filesDir, p.Dir)
+	for _, name := range skipped {
+		reporter.LinkSkipped(filepath.Join(p.Dir, name), filepath.Join(filesDir, name))
+	}
+
+	if err != nil {
+		reporter.LinksFailed(err)
+	}
+
+	return err
+}
+
+// setUpMembers runs the setup script of each member. It continues after a
+// failure, and the error joins every failure.
+func (p *CreatePlan) setUpMembers(ctx context.Context, runner Runner, reporter CreateReporter, members []memberPlan) error {
+	var failures []error
+
+	for _, member := range members {
+		if err := p.runSetup(ctx, runner, member); err != nil {
+			failures = append(failures, p.setupFailed(reporter, member.source.ID, err))
 		}
 	}
 
 	return errors.Join(failures...)
+}
+
+func (p *CreatePlan) setUpGroup(ctx context.Context, runner Runner, reporter CreateReporter) error {
+	if err := p.runGroupSetup(ctx, runner); err != nil {
+		return p.setupFailed(reporter, p.project.ID, err)
+	}
+
+	return nil
+}
+
+// setupFailed reports the failed setup script of a project and returns the
+// error for the result of Execute.
+func (p *CreatePlan) setupFailed(reporter CreateReporter, projectID string, err error) error {
+	err = &SetupError{ProjectID: p.project.ID, Branch: p.branch, Err: err}
+	reporter.SetupFailed(projectID, err)
+
+	return fmt.Errorf("%s: %w", projectID, err)
 }
 
 func (p *CreatePlan) addWorktree(ctx context.Context, member memberPlan) error {

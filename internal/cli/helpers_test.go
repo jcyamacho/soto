@@ -267,6 +267,13 @@ func (w *world) group(repos ...string) {
 	w.ok(w.home, args...)
 }
 
+// script writes the setup or the teardown script of a project.
+func (w *world) script(project, name, body string) {
+	w.t.Helper()
+
+	writeFile(w.t, filepath.Join(w.config, "projects", project, name), "#!/bin/sh\n"+body+"\n", 0o755)
+}
+
 // breakRepository makes git refuse the repository at dir.
 func breakRepository(t *testing.T, dir string) {
 	t.Helper()

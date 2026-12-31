@@ -6,9 +6,11 @@ import "context"
 type SetupPolicy int
 
 const (
-	// SetupNewWorktrees runs a script only in a worktree that create adds.
+	// SetupNewWorktrees runs a script only in a worktree that create adds, and
+	// the script of a group project only when create adds a worktree.
 	SetupNewWorktrees SetupPolicy = iota
-	// SetupAllWorktrees runs a script also in a worktree that exists.
+	// SetupAllWorktrees runs a script also in a worktree that exists, and always
+	// runs the script of a group project.
 	SetupAllWorktrees
 	// SetupNone runs no script.
 	SetupNone
@@ -37,6 +39,19 @@ func (p *CreatePlan) runSetup(ctx context.Context, runner Runner, member memberP
 		repo:      member.source.Repository,
 		branch:    p.branch,
 		worktree:  member.dir,
+		workspace: p.Dir,
+	}
+
+	return script.run(ctx, runner)
+}
+
+// runGroupSetup runs the setup script of the group project in the workspace
+// directory. Without a script it does nothing.
+func (p *CreatePlan) runGroupSetup(ctx context.Context, runner Runner) error {
+	script := groupScript{
+		file:      p.project.SetupScript(),
+		project:   p.project,
+		branch:    p.branch,
 		workspace: p.Dir,
 	}
 

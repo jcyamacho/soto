@@ -44,7 +44,7 @@ func hint(err error) string {
 	}
 
 	if _, ok := errors.AsType[*workspace.TeardownError](err); ok {
-		return "pass --no-teardown to remove the worktree without the script"
+		return "pass --no-teardown to remove without teardown scripts"
 	}
 
 	if base, ok := errors.AsType[*workspace.BaseError](err); ok {

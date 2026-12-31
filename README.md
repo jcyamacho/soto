@@ -165,6 +165,10 @@ If your setup starts something outside the workspace, such as containers or a
 database, add a teardown script with `soto project teardown`. `soto remove` runs
 it before it deletes the directory.
 
+A group of repositories can have its own scripts too, for steps that belong to
+no single repository, such as starting containers that all of them use. Run
+`soto project setup -p checkout`. The scripts of each repository still run.
+
 When a script fails:
 
 - **Setup:** the workspace stays. Run the script again with
@@ -224,6 +228,8 @@ soto works without configuration. To change something, edit the files in
       teardown           teardown script
     checkout/
       project.toml       repositories of the group
+      setup              setup script of the group
+      teardown           teardown script of the group
       files/             files that soto links into each workspace of the group
 ```
 

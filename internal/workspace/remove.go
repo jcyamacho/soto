@@ -257,9 +257,10 @@ func inspectGroupDir(ws Workspace) (groupDirContent, error) {
 type RemoveReporter interface {
 	// Removed reports the worktree of one repository.
 	Removed(result RemoveResult)
-	// TeardownFailed reports a worktree that stays because the teardown script
-	// of its repository failed. The error is a TeardownError.
-	TeardownFailed(repoID string, err error)
+	// TeardownFailed reports the teardown script of one repository, whose
+	// worktree stays, or of the group project, whose workspace stays. The error
+	// is a TeardownError.
+	TeardownFailed(projectID string, err error)
 	// DirFailed reports that soto could not remove the directory of a group
 	// workspace.
 	DirFailed(err error)
@@ -296,6 +297,12 @@ func (p *RemovePlan) Execute(ctx context.Context, runner Runner, reporter Remove
 }
 
 func (p *RemovePlan) removeWorkspace(ctx context.Context, runner Runner, item removal, reporter RemoveReporter) error {
+	// The setup of the group project ran last, so its teardown runs first. What
+	// it did not stop can still use the members, so they all stay.
+	if err := p.runGroupTeardown(ctx, runner, item.ws); err != nil {
+		return teardownFailed(reporter, p.project.ID, err)
+	}
+
 	var failures []error
 
 	keep := map[string]bool{}
@@ -305,10 +312,7 @@ func (p *RemovePlan) removeWorkspace(ctx context.Context, runner Runner, item re
 	// before soto removes the first worktree.
 	for _, member := range slices.Backward(item.ws.Members) {
 		if err := p.runTeardown(ctx, runner, item.ws, member); err != nil {
-			err = &TeardownError{Err: err}
-			reporter.TeardownFailed(member.Repo.ID, err)
-
-			failures = append(failures, fmt.Errorf("%s: %w", member.Repo.ID, err))
+			failures = append(failures, teardownFailed(reporter, member.Repo.ID, err))
 			keep[member.Repo.ID] = true
 		}
 	}
@@ -339,6 +343,32 @@ func (p *RemovePlan) removeWorkspace(ctx context.Context, runner Runner, item re
 	}
 
 	return nil
+}
+
+// teardownFailed reports the failed teardown script of a project and returns the
+// error for the result of Execute.
+func teardownFailed(reporter RemoveReporter, projectID string, err error) error {
+	err = &TeardownError{Err: err}
+	reporter.TeardownFailed(projectID, err)
+
+	return fmt.Errorf("%s: %w", projectID, err)
+}
+
+// runGroupTeardown runs the teardown script of a group project in the workspace
+// directory. It does nothing for a repository project or without a script.
+func (p *RemovePlan) runGroupTeardown(ctx context.Context, runner Runner, ws Workspace) error {
+	if p.opts.SkipTeardown || !p.project.Group {
+		return nil
+	}
+
+	script := groupScript{
+		file:      p.project.TeardownScript(),
+		project:   p.project,
+		branch:    ws.Branch,
+		workspace: ws.Dir,
+	}
+
+	return script.run(ctx, runner)
 }
 
 // runTeardown runs the teardown script of one repository in its worktree. It does

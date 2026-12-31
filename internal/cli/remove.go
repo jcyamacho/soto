@@ -36,8 +36,10 @@ func (a *app) removeCommand() *cobra.Command {
 		Short: "Remove the workspaces of branches",
 		Long: "Removes one or more workspaces of one project. Before it removes a worktree,\n" +
 			"soto runs the teardown script of its repository, and keeps the worktree when\n" +
-			"the script fails. After it removes a worktree, soto deletes the local branch\n" +
-			"only when no change would be lost.",
+			"the script fails. For a group project, soto first runs the teardown script of\n" +
+			"the group, and keeps the whole workspace when that script fails. After it\n" +
+			"removes a worktree, soto deletes the local branch only when no change would be\n" +
+			"lost.",
 		Args:                  checkArgs(cobra.MinimumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     a.completeBranches(&opts.project, a.branchesWithWorkspace),

@@ -86,8 +86,8 @@ func (r report) LinkSkipped(link, target string) {
 func (r report) LinksFailed(err error) { logf(r.w, "soto: %v", err) }
 
 // SetupFailed implements workspace.CreateReporter.
-func (r report) SetupFailed(repoID string, err error) {
-	r.line(repoID, "setup-failed", withHint(err))
+func (r report) SetupFailed(projectID string, err error) {
+	r.line(projectID, "setup-failed", withHint(err))
 }
 
 // Removed implements workspace.RemoveReporter.
@@ -102,8 +102,8 @@ func (r report) Removed(result workspace.RemoveResult) {
 }
 
 // TeardownFailed implements workspace.RemoveReporter.
-func (r report) TeardownFailed(repoID string, err error) {
-	r.line(repoID, "teardown-failed", withHint(err))
+func (r report) TeardownFailed(projectID string, err error) {
+	r.line(projectID, "teardown-failed", withHint(err))
 }
 
 // DirFailed implements workspace.RemoveReporter.

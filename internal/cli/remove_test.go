@@ -415,7 +415,7 @@ func TestRemoveKeepsWorktreeWhenTeardownFailsAndSecondRunCompletes(t *testing.T)
 	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
 
 	wantContains(t, res.stderr, "api  teardown-failed  ")
-	wantContains(t, res.stderr, "; pass --no-teardown to remove the worktree without the script")
+	wantContains(t, res.stderr, "; pass --no-teardown to remove without teardown scripts")
 	wantContains(t, res.stderr, "web  removed  x, branch deleted")
 	wantEqual(t, exists(w.workspace("checkout", "x", "api")), true)
 	wantEqual(t, hasBranch(api, "x"), true)
@@ -492,4 +492,99 @@ func TestRemoveKeepsWorktreeWhenTeardownIsInterrupted(t *testing.T) {
 
 	wantEqual(t, res.code, 1)
 	wantEqual(t, exists(filepath.Join(dir, "stopped")), true)
+}
+
+func TestRemoveRunsGroupTeardownScriptBeforeTheMembers(t *testing.T) {
+	w := newWorld(t)
+	w.group(w.repo("api"), w.repo("web"))
+	w.ok(w.home, "create", "-p", "checkout", "x")
+
+	dir := w.workspace("checkout", "x")
+	log := filepath.Join(w.home, "teardown.log")
+
+	for _, id := range []string{"api", "web"} {
+		w.script(id, "teardown", "echo $SOTO_PROJECT >> '"+log+"'")
+	}
+
+	w.script("checkout", "teardown", "test -d api && test -d web || exit 1\n"+
+		"echo \"$SOTO_PROJECT|$SOTO_BRANCH|$SOTO_WORKSPACE|$PWD|${SOTO_SOURCE-unset}|${SOTO_WORKTREE-unset}\" >> '"+log+"'")
+
+	untracked := filepath.Join(dir, "api", "untracked.txt")
+	writeFile(t, untracked, "work\n", 0o644)
+	w.fails(1, w.home, "remove", "-p", "checkout", "x")
+	wantEqual(t, exists(log), false)
+
+	if err := os.Remove(untracked); err != nil {
+		t.Fatal(err)
+	}
+
+	res := w.ok(w.home, "remove", "-p", "checkout", "x")
+
+	wantEqual(t, res.stdout, "")
+	wantEqual(t, exists(dir), false)
+
+	want := strings.Join([]string{"checkout", "x", dir, dir, "unset", "unset"}, "|") + "\nweb\napi\n"
+	wantEqual(t, readFile(t, log), want)
+}
+
+func TestRemoveKeepsGroupWorkspaceWhenItsTeardownFails(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group(api, web)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	w.ok(w.home, "create", "-p", "checkout", "y")
+
+	log := filepath.Join(w.home, "teardown.log")
+	w.script("api", "teardown", "echo $SOTO_BRANCH >> '"+log+"'")
+	w.script("checkout", "teardown", "test $SOTO_BRANCH != x")
+
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "x", "y")
+
+	wantContains(t, res.stderr, "checkout  teardown-failed  ")
+	wantContains(t, res.stderr, "; pass --no-teardown to remove without teardown scripts")
+
+	for _, repo := range []string{api, web} {
+		wantEqual(t, exists(w.workspace("checkout", "x", filepath.Base(repo))), true)
+		wantEqual(t, hasBranch(repo, "x"), true)
+	}
+
+	// The failure in one workspace does not keep the other one.
+	wantEqual(t, exists(w.workspace("checkout", "y")), false)
+	wantEqual(t, readFile(t, log), "y\n")
+
+	w.fails(1, w.home, "remove", "-p", "checkout", "--force", "x")
+	wantEqual(t, exists(w.workspace("checkout", "x", "api")), true)
+
+	w.ok(w.home, "remove", "-p", "checkout", "--no-teardown", "x")
+	wantEqual(t, exists(w.workspace("checkout", "x")), false)
+	wantEqual(t, readFile(t, log), "y\n")
+}
+
+func TestRemoveRunsGroupTeardownAgainWhenMembersAreGone(t *testing.T) {
+	w := newWorld(t)
+	w.group(w.repo("api"), w.repo("web"))
+	w.ok(w.home, "create", "-p", "checkout", "x")
+
+	log := filepath.Join(w.home, "teardown.log")
+	w.script("checkout", "teardown", "ls >> '"+log+"'")
+	w.script("web", "teardown", "exit 3")
+	w.fails(1, w.home, "remove", "-p", "checkout", "x")
+
+	w.script("web", "teardown", "exit 0")
+	w.ok(w.home, "remove", "-p", "checkout", "x")
+
+	wantEqual(t, readFile(t, log), "api\nweb\nweb\n")
+	wantEqual(t, exists(w.workspace("checkout", "x")), false)
+}
+
+func TestRemoveRefusesFilesThatGroupSetupCreates(t *testing.T) {
+	w := newWorld(t)
+	w.group(w.repo("api"))
+	w.script("checkout", "setup", "echo data > generated.env")
+	w.ok(w.home, "create", "-p", "checkout", "x")
+
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
+	wantContains(t, res.stderr, "contains files that soto did not create (generated.env)")
+
+	w.ok(w.home, "remove", "-p", "checkout", "--force", "x")
 }

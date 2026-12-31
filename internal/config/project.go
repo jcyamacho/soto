@@ -51,10 +51,10 @@ type Repository struct {
 func (r Repository) File() string { return projectFilePath(r.Dir) }
 
 // SetupScript is the path of the setup script of the repository project.
-func (r Repository) SetupScript() string { return filepath.Join(r.Dir, "setup") }
+func (r Repository) SetupScript() string { return setupScriptPath(r.Dir) }
 
 // TeardownScript is the path of the teardown script of the repository project.
-func (r Repository) TeardownScript() string { return filepath.Join(r.Dir, "teardown") }
+func (r Repository) TeardownScript() string { return teardownScriptPath(r.Dir) }
 
 // Project is a registered project with a valid configuration.
 type Project struct {
@@ -80,6 +80,14 @@ func (p Project) Repository() (Repository, bool) {
 
 	return p.Repos[0], true
 }
+
+// SetupScript is the path of the setup script of the project. In a repository
+// project, it is the setup script of the repository.
+func (p Project) SetupScript() string { return setupScriptPath(p.Dir) }
+
+// TeardownScript is the path of the teardown script of the project. In a
+// repository project, it is the teardown script of the repository.
+func (p Project) TeardownScript() string { return teardownScriptPath(p.Dir) }
 
 // FilesDir is the directory whose entries soto links into every workspace of
 // a group project.
@@ -147,6 +155,14 @@ func (s *Store) projectsDir() string {
 
 func projectFilePath(dir string) string {
 	return filepath.Join(dir, "project.toml")
+}
+
+func setupScriptPath(dir string) string {
+	return filepath.Join(dir, "setup")
+}
+
+func teardownScriptPath(dir string) string {
+	return filepath.Join(dir, "teardown")
 }
 
 // definition is the content of one project directory. It names the members of a

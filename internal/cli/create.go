@@ -50,7 +50,7 @@ func (a *app) createCommand() *cobra.Command {
 	a.projectFlag(cmd, &opts.project)
 	cmd.Flags().StringVar(&opts.base, "base", "", "ref that a new branch starts from")
 	cmd.Flags().BoolVar(&opts.noFetch, "no-fetch", false, "do not contact the remote")
-	cmd.Flags().BoolVar(&opts.setup, "setup", false, "run setup scripts also in worktrees that exist")
+	cmd.Flags().BoolVar(&opts.setup, "setup", false, "run setup scripts also in a workspace that exists")
 	cmd.Flags().BoolVar(&opts.noSetup, "no-setup", false, "do not run setup scripts")
 	cmd.MarkFlagsMutuallyExclusive("setup", "no-setup")
 

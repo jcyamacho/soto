@@ -205,10 +205,10 @@ func (a *app) projectSetupCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "setup [-p <project>]",
-		Short: "Edit the setup script of a repository project",
-		Long: "Opens the setup script of a repository project in the editor named by\n" +
-			"$VISUAL or $EDITOR. If the script does not exist, soto first creates it\n" +
-			"from a template and makes it executable.",
+		Short: "Edit the setup script of a project",
+		Long: "Opens the setup script of a project in the editor named by $VISUAL or\n" +
+			"$EDITOR. If the script does not exist, soto first creates it from a template\n" +
+			"and makes it executable.",
 		Args:                  checkArgs(cobra.NoArgs),
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -222,16 +222,16 @@ func (a *app) projectSetupCommand() *cobra.Command {
 }
 
 func (a *app) editSetup(ctx context.Context, opts projectSetupOptions) error {
-	repo, err := a.repositoryWithScripts(ctx, opts.project)
+	p, err := a.project(ctx, opts.project)
 	if err != nil {
 		return err
 	}
 
-	if err := workspace.AddSetupScript(repo); err != nil {
+	if err := workspace.AddSetupScript(p); err != nil {
 		return err
 	}
 
-	return a.edit(ctx, repo.SetupScript())
+	return a.edit(ctx, p.SetupScript())
 }
 
 type projectTeardownOptions struct {
@@ -243,10 +243,10 @@ func (a *app) projectTeardownCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "teardown [-p <project>]",
-		Short: "Edit the teardown script of a repository project",
-		Long: "Opens the teardown script of a repository project in the editor named by\n" +
-			"$VISUAL or $EDITOR. If the script does not exist, soto first creates it\n" +
-			"from a template and makes it executable.",
+		Short: "Edit the teardown script of a project",
+		Long: "Opens the teardown script of a project in the editor named by $VISUAL or\n" +
+			"$EDITOR. If the script does not exist, soto first creates it from a template\n" +
+			"and makes it executable.",
 		Args:                  checkArgs(cobra.NoArgs),
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -260,32 +260,16 @@ func (a *app) projectTeardownCommand() *cobra.Command {
 }
 
 func (a *app) editTeardown(ctx context.Context, opts projectTeardownOptions) error {
-	repo, err := a.repositoryWithScripts(ctx, opts.project)
+	p, err := a.project(ctx, opts.project)
 	if err != nil {
 		return err
 	}
 
-	if err := workspace.AddTeardownScript(repo); err != nil {
+	if err := workspace.AddTeardownScript(p); err != nil {
 		return err
 	}
 
-	return a.edit(ctx, repo.TeardownScript())
-}
-
-// repositoryWithScripts returns the repository of a repository project. It fails
-// for a group project, which has no scripts of its own.
-func (a *app) repositoryWithScripts(ctx context.Context, id string) (config.Repository, error) {
-	p, err := a.project(ctx, id)
-	if err != nil {
-		return config.Repository{}, err
-	}
-
-	repo, ok := p.Repository()
-	if !ok {
-		return config.Repository{}, fmt.Errorf("project %q is a group project, and only a repository project has setup and teardown scripts", p.ID)
-	}
-
-	return repo, nil
+	return a.edit(ctx, p.TeardownScript())
 }
 
 func (a *app) edit(ctx context.Context, file string) error {

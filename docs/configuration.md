@@ -24,6 +24,8 @@ other value is an error.
       teardown             optional teardown script
     checkout/
       project.toml         members = ["api", "web"]
+      setup                optional setup script of the group
+      teardown             optional teardown script of the group
       files/
         AGENTS.md          linked into every workspace of "checkout"
 ```
@@ -153,8 +155,9 @@ More rules:
   run. With `--setup`, it runs the script also in a worktree that exists, for
   example after the script failed or changed. Write each step so that it also
   works in a worktree that is already set up.
-- A group project has no setup script of its own. soto runs the script of each
-  member, one after another, in the order of `members`.
+- In a workspace of a group project, soto runs the script of each member, one
+  after another, in the order of `members`. The group project can also have
+  [its own script](#scripts-of-a-group-project).
 
 soto runs setup scripts only from the config directory. soto never runs a
 script that comes from a repository on its own, so pulling or cloning code
@@ -195,14 +198,64 @@ More rules:
   cleaned up.
 - Do not create files in the worktree. Git refuses to remove a worktree with
   untracked files.
-- A group project has no teardown script of its own. soto runs the script of
-  each member, one after another, in the opposite order of `members`.
+- In a workspace of a group project, soto runs the script of each member, one
+  after another, in the opposite order of `members`. The group project can also
+  have [its own script](#scripts-of-a-group-project).
 - soto does not run the script when the user deletes the worktree without soto.
 
 soto runs teardown scripts only from the config directory, like setup scripts.
 
 `soto project teardown` creates the script from a template with common steps,
 such as stopping containers and deleting a database, and opens it in an editor.
+
+## Scripts of a group project
+
+A group project can have its own `setup` and `teardown` in its project
+directory. They are for steps that belong to no single member, such as starting
+one set of containers that every member uses. soto still runs the scripts of the
+members.
+
+Each script runs once for the whole workspace, with the workspace directory as
+the working directory. For example, this setup script makes the package in `api`
+a dependency of `web`:
+
+```sh
+#!/bin/sh
+cd web
+npm install --no-save ../api
+```
+
+The scripts follow the rules of the setup script and the teardown script of a
+repository project, with these differences:
+
+| Rule      | Setup                             | Teardown                           |
+| --------- | --------------------------------- | ---------------------------------- |
+| Order     | After the scripts of all members  | Before the scripts of all members  |
+| Runs when | `create` added a worktree         | `remove` found no failed check     |
+| Repeat    | `soto create --setup`             | `soto remove`                      |
+| Failure   | soto reports `setup-failed`       | soto keeps the whole workspace     |
+
+- The scripts get `SOTO_PROJECT`, which is the id of the group project,
+  `SOTO_BRANCH`, and `SOTO_WORKSPACE`. soto does not set `SOTO_SOURCE` and
+  `SOTO_WORKTREE`, because a group has several repositories.
+- soto does not run the setup script when it could not add the worktree of a
+  member, or when the setup script of a member failed in the same run.
+- soto does not know whether the setup script of a member failed in an earlier
+  run. When `create` then adds another member, the setup script of the group
+  runs although the first member is not ready.
+- The teardown script can run when some members are already gone, because an
+  earlier `soto remove` stopped before the end.
+
+Do not create files directly in the workspace directory. `soto remove` refuses
+to delete files that soto did not create, and `--force` also discards
+uncommitted changes. Use one of these places instead:
+
+- For a file that is the same in every workspace, use the
+  [linked files](#linked-files-of-a-group-project).
+- For a generated file, use a path inside a member that Git ignores.
+
+`soto project setup` and `soto project teardown` create these scripts from their
+own templates.
 
 ## Linked files of a group project
 

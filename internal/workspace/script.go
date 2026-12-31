@@ -11,24 +11,36 @@ import (
 	"github.com/jcyamacho/soto/internal/config"
 )
 
-// The templates document the variables that worktreeScript sets.
+// The templates document the variables that worktreeScript and groupScript set.
 var (
 	//go:embed setup.sh
 	setupTemplate []byte
 	//go:embed teardown.sh
 	teardownTemplate []byte
+	//go:embed group_setup.sh
+	groupSetupTemplate []byte
+	//go:embed group_teardown.sh
+	groupTeardownTemplate []byte
 )
 
-// AddSetupScript creates the setup script of a repository from a template. It
-// leaves an existing script unchanged.
-func AddSetupScript(repo config.Repository) error {
-	return addScript(repo.SetupScript(), setupTemplate)
+// AddSetupScript creates the setup script of a project from the template for
+// its form. It leaves an existing script unchanged.
+func AddSetupScript(p config.Project) error {
+	if p.Group {
+		return addScript(p.SetupScript(), groupSetupTemplate)
+	}
+
+	return addScript(p.SetupScript(), setupTemplate)
 }
 
-// AddTeardownScript creates the teardown script of a repository from a template.
-// It leaves an existing script unchanged.
-func AddTeardownScript(repo config.Repository) error {
-	return addScript(repo.TeardownScript(), teardownTemplate)
+// AddTeardownScript creates the teardown script of a project from the template
+// for its form. It leaves an existing script unchanged.
+func AddTeardownScript(p config.Project) error {
+	if p.Group {
+		return addScript(p.TeardownScript(), groupTeardownTemplate)
+	}
+
+	return addScript(p.TeardownScript(), teardownTemplate)
 }
 
 func addScript(file string, template []byte) error {
@@ -52,9 +64,38 @@ type worktreeScript struct {
 	workspace string
 }
 
-// run runs the script. Without the file it does nothing.
 func (s worktreeScript) run(ctx context.Context, runner Runner) error {
-	info, err := os.Stat(s.file)
+	return runScript(ctx, runner, s.file, s.worktree, []string{
+		"SOTO_PROJECT=" + s.repo.ID,
+		"SOTO_BRANCH=" + s.branch,
+		"SOTO_SOURCE=" + s.repo.Path,
+		"SOTO_WORKTREE=" + s.worktree,
+		"SOTO_WORKSPACE=" + s.workspace,
+	})
+}
+
+// groupScript is a script of a group project that soto runs once in a
+// workspace.
+type groupScript struct {
+	file    string
+	project config.Project
+	branch  string
+	// workspace is the directory in which the script runs.
+	workspace string
+}
+
+func (s groupScript) run(ctx context.Context, runner Runner) error {
+	return runScript(ctx, runner, s.file, s.workspace, []string{
+		"SOTO_PROJECT=" + s.project.ID,
+		"SOTO_BRANCH=" + s.branch,
+		"SOTO_WORKSPACE=" + s.workspace,
+	})
+}
+
+// runScript runs the script file in dir, with variables added to the
+// environment. Without the file it does nothing.
+func runScript(ctx context.Context, runner Runner, file, dir string, variables []string) error {
+	info, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -63,19 +104,11 @@ func (s worktreeScript) run(ctx context.Context, runner Runner) error {
 	}
 
 	if info.Mode()&0o111 == 0 {
-		return fmt.Errorf("%s is not executable", s.file)
+		return fmt.Errorf("%s is not executable", file)
 	}
 
-	variables := []string{
-		"SOTO_PROJECT=" + s.repo.ID,
-		"SOTO_BRANCH=" + s.branch,
-		"SOTO_SOURCE=" + s.repo.Path,
-		"SOTO_WORKTREE=" + s.worktree,
-		"SOTO_WORKSPACE=" + s.workspace,
-	}
-
-	if err := runner.Run(ctx, s.worktree, variables, s.file); err != nil {
-		return fmt.Errorf("%s: %w", s.file, err)
+	if err := runner.Run(ctx, dir, variables, file); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
 	}
 
 	return nil

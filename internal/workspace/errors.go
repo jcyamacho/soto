@@ -77,9 +77,11 @@ func (e *AmbiguousRemoteError) Error() string {
 	return fmt.Sprintf("cannot choose a remote: none of the remotes %s is named %s", strings.Join(e.Remotes, ", "), defaultRemote)
 }
 
-// SetupError reports a setup script that failed. The worktree stays, and create
+// SetupError reports a setup script that failed. The workspace stays, and create
 // runs the script again only with SetupAllWorktrees.
 type SetupError struct {
+	// ProjectID is the project of the workspace, which is not always the project
+	// of the script.
 	ProjectID string
 	Branch    string
 	Err       error
@@ -89,8 +91,9 @@ func (e *SetupError) Error() string { return e.Err.Error() }
 
 func (e *SetupError) Unwrap() error { return e.Err }
 
-// TeardownError reports a teardown script that failed. The worktree stays, and
-// RemoveOptions.SkipTeardown removes it without the script.
+// TeardownError reports a teardown script that failed. The worktree of the
+// repository stays, or the whole workspace for the script of a group project.
+// RemoveOptions.SkipTeardown removes them without any script.
 type TeardownError struct {
 	Err error
 }
