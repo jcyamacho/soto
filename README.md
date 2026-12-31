@@ -1,172 +1,246 @@
 # soto
 
-`soto` is a command-line tool for working on several Git branches at the same
-time. It gives each branch its own directory, called a workspace. A workspace
-holds one Git worktree, or one worktree in each of several repositories that
-change together.
-
-soto finds the base of a new branch, creates the worktrees, and runs your setup
-scripts. `soto remove` then runs your teardown scripts, and removes the
-worktrees and the branches that lose no change.
-
-"Soto" is the Spanish word for a small grove. A workspace is a small group of
-worktrees.
+soto lets you work on several Git branches at the same time. Each branch gets
+its own directory, so you can start something new without stashing changes or
+switching branches.
 
 ```console
 $ cd ~/code/api
 $ soto create fix-login
 registered project "api" at ~/code/api
 api  created  fix-login from origin/main
-~/soto/api/fix-login
-
-$ soto project add --id checkout --member api --member web
-$ soto create -p checkout promo-codes
-api  created  promo-codes from origin/main
-web  tracked  promo-codes from origin/promo-codes
-~/soto/checkout/promo-codes
+/home/me/soto/api/fix-login
 ```
 
-[Product](docs/product.md) explains the purpose, the principles, and the scope
-of soto. The technical documentation is in [docs](docs/README.md).
+`~/soto/api/fix-login` now contains the code of `api` on the new branch
+`fix-login`. The original directory, `~/code/api`, stays as it was.
+
+This helps when:
+
+- You are in the middle of a feature and have to fix a bug.
+- Several coding agents work on the same repository, each on its own branch.
+- One change needs the same branch in several repositories.
+
+## What soto adds to `git worktree`
+
+A Git worktree is an extra directory where a repository has another branch
+checked out. soto creates worktrees too, and does the work around them:
+
+- **Starts from the latest code.** soto fetches the base branch before it
+  creates a new branch. Without a connection, it uses what you have locally.
+- **Puts every branch in a predictable place,** such as `~/soto/api/fix-login`.
+- **Prepares the directory.** Your setup script can install dependencies or
+  link your `.env` file.
+- **Removes without losing work.** soto refuses to remove uncommitted changes,
+  and keeps a branch that is not merged or pushed.
+- **Handles several repositories** with one command.
+
+soto does not commit, merge, or push. You do that with Git, as always.
 
 ## Install
 
-soto needs Git 2.38 or later, and runs on macOS and Linux.
-
-Install the latest release with Homebrew:
+soto runs on macOS and Linux, and needs Git 2.38 or later.
 
 ```sh
 brew install jcyamacho/tap/soto
 ```
 
-Or install with Go:
+Or, with Go:
 
 ```sh
 go install github.com/jcyamacho/soto@latest
 ```
 
-## Shell integration
-
-A program cannot change the directory of the shell that started it. Load the
-shell function so that `soto create` and `soto switch` change directory, and
-to get completions:
+Then add the line for your shell to its startup file, and open a new terminal:
 
 ```sh
-eval "$(soto shell init zsh)"     # zsh, after compinit
-eval "$(soto shell init bash)"    # bash
-soto shell init fish | source     # fish
+eval "$(soto shell init zsh)"     # ~/.zshrc, after compinit
+eval "$(soto shell init bash)"    # ~/.bashrc
+soto shell init fish | source     # ~/.config/fish/config.fish
 ```
 
-Without the function, every command still works. `create` and `switch` print
-the destination path, so a script or an agent can run
-`cd "$(soto create fix-login)"`.
+With this line, `soto create` and `soto switch` take you to the new directory,
+and the Tab key completes commands and branches.
+
+## First steps
+
+**1. Create a workspace.** A workspace is the directory of one branch.
+
+```sh
+cd ~/code/api
+soto create fix-login
+```
+
+You are now in `~/soto/api/fix-login`. If the branch already exists, locally or
+on the remote, soto uses it. Otherwise soto creates it.
+
+The first time, soto also registers the repository as a project, with the name
+of its directory. You do not have to configure anything.
+
+**2. Work as always.** Edit, commit, and push with your usual tools.
+
+**3. Move between workspaces.**
+
+```console
+$ soto create new-search
+$ soto list
+PROJECT  BRANCH      STATE  PATH
+api      fix-login   dirty  /home/me/soto/api/fix-login
+api      new-search  clean  /home/me/soto/api/new-search
+$ soto switch fix-login
+```
+
+`dirty` means that the workspace has uncommitted changes. `soto switch` without
+a branch lets you choose from a list.
+
+**4. Remove the workspace when you finish.** Leave its directory first.
+
+```console
+$ cd ~/code/api
+$ soto remove fix-login
+api  removed  fix-login, branch deleted
+```
+
+If the workspace has uncommitted changes, soto stops and removes nothing. If the
+branch has changes that are not merged or pushed, soto removes the directory and
+keeps the branch.
+
+## Work on several repositories together
+
+Sometimes one change needs the same branch in several repositories, for example
+in `api` and `web`. Register each repository, and then a group that contains
+them:
+
+```sh
+soto project add ~/code/api
+soto project add ~/code/web
+soto project add --id checkout --member api --member web
+```
+
+Skip a repository that you already used with `soto create`, because soto
+registered it then.
+
+Now one command creates the branch in both. The option `-p` selects the project:
+
+```sh
+soto create -p checkout promo-codes
+```
+
+```text
+~/soto/checkout/promo-codes/
+  api/    the repository api, on the branch promo-codes
+  web/    the repository web, on the branch promo-codes
+```
+
+Inside the workspace, `soto exec` runs a command in every repository:
+
+```sh
+soto exec -- git status --short
+```
+
+`soto remove -p checkout promo-codes` removes the workspace.
+
+## Prepare and clean up automatically
+
+A new workspace has only the files that are in Git. It has no installed
+dependencies and no `.env` file. A setup script can add them:
+
+```sh
+soto project setup
+```
+
+This command opens the script of the current project in your editor (`$VISUAL` or
+`$EDITOR`). The first time, it contains examples that you can enable. A short
+script looks like this:
+
+```sh
+#!/bin/sh
+ln -sf "$SOTO_SOURCE/.env" .env    # SOTO_SOURCE is the original directory
+npm ci
+```
+
+From then on, `soto create` runs it in each new workspace of the project.
+
+If your setup starts something outside the workspace, such as containers or a
+database, add a teardown script with `soto project teardown`. `soto remove` runs
+it before it deletes the directory.
+
+When a script fails:
+
+- **Setup:** the workspace stays. Run the script again with
+  `soto create --setup <branch>`.
+- **Teardown:** soto keeps the directory. Run `soto remove <branch>` again, or
+  add `--no-teardown` to skip the script.
+
+Both scripts are in your own configuration directory. soto never runs a script
+that comes from a repository.
 
 ## Commands
 
-| Command                                 | What it does                                           |
-| --------------------------------------- | ------------------------------------------------------ |
-| `soto create <branch>`                  | Creates the workspace of a branch, or completes it     |
-| `soto switch [<branch>]`                | Changes to a workspace, or opens a picker              |
-| `soto remove <branch>...`               | Removes workspaces, and branches that lose no change   |
-| `soto list`                             | Lists workspaces with their state                      |
-| `soto exec [<branch>] -- <command>`     | Runs a command in every worktree of a workspace        |
-| `soto project add [--id <id>] [<path>]` | Registers a repository project                         |
-| `soto project add --id <id> --member …` | Registers a group project                              |
-| `soto project list`                     | Lists the registered projects                          |
-| `soto project setup`                    | Edits the setup script of a repository project         |
-| `soto project teardown`                 | Edits the teardown script of a repository project      |
-| `soto shell init <zsh\|bash\|fish>`     | Prints the shell function and the completions          |
+| Command                              | What it does                         |
+| ------------------------------------ | ------------------------------------ |
+| `soto create <branch>`               | Creates a workspace and goes to it   |
+| `soto switch [<branch>]`             | Goes to a workspace                  |
+| `soto list`                          | Lists the workspaces of all projects |
+| `soto exec [<branch>] -- <command>`  | Runs a command in a workspace        |
+| `soto remove <branch>...`            | Removes workspaces                   |
+| `soto project add [<path>]`          | Registers a repository               |
+| `soto project add --id … --member …` | Registers a group of repositories    |
+| `soto project list`                  | Lists the projects                   |
+| `soto project setup`                 | Edits the setup script               |
+| `soto project teardown`              | Edits the teardown script            |
+| `soto shell init <zsh\|bash\|fish>`  | Prints the code for your shell       |
 
-Every command that acts on a project takes `-p <project>`. Without it, soto
-uses the project of the current directory: the workspace that contains it, or
-the registered repository that contains it. `soto create` also registers the
-current repository when no project has it.
+soto uses the project of the current directory. To use another one, pass
+`-p <project>`. Add `--help` to a command to see all its options.
 
-Standard output carries only the result that another program can use: the
-workspace path, a table, or the output of the command that `exec` runs.
-Reports go to standard error. The exit code is 0 on success, 1 when a check, a
-repository, a script, or a command failed, and 2 when the command line is
-invalid.
+## Use soto from scripts and coding agents
 
-## Layout
+- soto never asks for confirmation.
+- Standard output has only the result, such as the path of the workspace.
+  Reports and errors go to standard error.
+- The exit code is 0 on success, 1 when something failed, and 2 when the command
+  line is wrong.
 
-```text
-<workspace-root>/<project>/<branch>             repository project
-<workspace-root>/<project>/<branch>/<member>    group project
+The commands also work without the line in the startup file. A script then
+changes directory itself:
+
+```sh
+cd "$(soto create fix-login)"
 ```
-
-The workspace root is `~/soto`. In the directory name, soto replaces each `/`
-of the branch name with `-`.
 
 ## Configuration
 
-soto reads plain files from `$SOTO_CONFIG_DIR`, `$XDG_CONFIG_HOME/soto`, or
-`~/.config/soto`. It creates the directory of a new project and never changes
-or deletes an existing file.
+soto works without configuration. To change something, edit the files in
+`~/.config/soto`:
 
 ```text
 ~/.config/soto/
-  config.toml              optional global settings
+  config.toml            where soto puts the workspaces (~/soto by default)
   projects/
     api/
-      project.toml         path = "~/code/api"
-      setup                optional setup script
-      teardown             optional teardown script
+      project.toml       path of the repository, its remote, and its base branch
+      setup              setup script
+      teardown           teardown script
     checkout/
-      project.toml         members = ["api", "web"]
-      files/
-        AGENTS.md          linked into every workspace of "checkout"
+      project.toml       repositories of the group
+      files/             files that soto links into each workspace of the group
 ```
 
-`config.toml`:
+To unregister a project, delete its directory in `projects/`. This does not
+delete the repository. [Configuration](docs/configuration.md) describes every
+setting.
 
-```toml
-workspace_root = "~/soto"   # SOTO_WORKSPACE_ROOT overrides it
-```
+## Learn more
 
-`project.toml` of a repository project:
-
-```toml
-path = "~/code/api"
-
-# Optional
-remote = "origin"           # remote that soto fetches from
-base = "main"               # base for new branches. Default: remote's default
-workspace_root = "~/work"   # where soto creates the workspaces of this project
-```
-
-`project.toml` of a group project:
-
-```toml
-members = ["api", "web"]
-
-# Optional
-workspace_root = "~/work"
-```
-
-To change a project, edit its files. To unregister a project, delete its
-directory.
-
-### Setup script
-
-A repository project can have an executable file named `setup` in its project
-directory. soto runs it inside each new worktree of that project, with the
-variables `SOTO_PROJECT`, `SOTO_BRANCH`, `SOTO_SOURCE`, `SOTO_WORKTREE`, and
-`SOTO_WORKSPACE`. `soto project setup` creates the script from a template and
-opens it in `$VISUAL` or `$EDITOR`. If the script fails, run it again with
-`soto create --setup <branch>`.
-
-### Teardown script
-
-An executable file named `teardown`, next to `setup`, undoes what the setup left
-outside the worktree, such as running containers. `soto remove` runs it with the
-same variables before it deletes each worktree of that project. If the script
-fails, soto keeps the worktree. Run `soto remove` again, or pass `--no-teardown`
-to remove the worktree without the script. `soto project teardown` creates the
-script from a template and opens it in the editor.
-
-soto runs both scripts only from the config directory, never a script that comes
-from a repository.
+- [Product](docs/product.md): the purpose of soto, its principles, and what it
+  does not do
+- [Commands](docs/commands.md): what each command checks and changes, step by
+  step
+- [Configuration](docs/configuration.md): settings, scripts, and environment
+  variables
+- [All documents](docs/README.md), including the architecture and the design
+  decisions
 
 ## Development
 
@@ -175,22 +249,7 @@ mise install      # install the pinned tools, once
 mise run check    # lint, test, and build
 ```
 
-The tests run soto against real Git repositories in temporary directories,
-with local bare repositories as remotes.
+[Architecture](docs/architecture.md) describes the code, the tests, and how to
+publish a release.
 
-## Release
-
-Create and push the next version tag from a clean `main`:
-
-```sh
-mise run release patch    # or minor, major
-```
-
-The task computes the next version from the existing tags, runs the checks,
-and pushes an annotated tag. The tag starts the release workflow, which runs
-the checks again, builds the binaries with GoReleaser, publishes a GitHub
-Release, and updates the `soto` formula in `jcyamacho/homebrew-tap`.
-
-The repository needs a `TAP_GITHUB_TOKEN` secret with write access to
-`jcyamacho/homebrew-tap`, and the tap needs a `Formula/soto.rb` formula for
-the workflow to update.
+"Soto" is the Spanish word for a small group of trees.

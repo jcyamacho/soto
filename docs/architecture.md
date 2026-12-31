@@ -348,9 +348,10 @@ differs between them.
 
 ## Releases
 
-`mise run release patch|minor|major` refuses a dirty worktree, computes the
-next version tag from the existing tags with `svu`, runs `mise run check`, and
-pushes an annotated tag such as `v0.2.0`.
+Run `mise run release patch|minor|major` on `main` to publish a release. The
+task refuses a dirty worktree, computes the next version tag from the existing
+tags with `svu`, runs `mise run check`, and pushes an annotated tag such as
+`v0.2.0`.
 
 The workflow `.github/workflows/release.yml` runs for every pushed `v*` tag:
 
@@ -359,8 +360,11 @@ The workflow `.github/workflows/release.yml` runs for every pushed `v*` tag:
    version in `internal/cli.version`, and publishes the archives and their
    checksums as a GitHub Release. `.goreleaser.yaml` configures it.
 3. It updates `Formula/soto.rb` in `jcyamacho/homebrew-tap` to the source
-   archive of the tag, with the token in the `TAP_GITHUB_TOKEN` secret. The
-   formula builds soto from source with Go.
+   archive of the tag. The formula builds soto from source with Go.
+
+The last step has two requirements. The repository needs a `TAP_GITHUB_TOKEN`
+secret with write access to `jcyamacho/homebrew-tap`, and the tap must already
+contain `Formula/soto.rb`.
 
 ## Tests
 
