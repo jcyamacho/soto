@@ -12,8 +12,8 @@ import (
 // stopDelay is how long a program gets to end after soto asks it to stop.
 const stopDelay = 5 * time.Second
 
-// Runner starts the programs of the user: setup scripts, the command of
-// `soto exec`, and the editor.
+// Runner starts the programs of the user: setup and teardown scripts, the
+// command of `soto exec`, and the editor.
 type Runner struct {
 	// Environ is their environment, in the form of os.Environ.
 	Environ []string

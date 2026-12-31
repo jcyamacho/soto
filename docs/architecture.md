@@ -54,7 +54,7 @@ says nothing about the directory.
 
 This package owns the layout of the config directory and the content of the
 settings files. It does not inspect the source repositories, and it does not
-know what the setup script of a project does.
+know what the scripts of a project do.
 
 The same function checks the members of a group when soto loads it and when
 `Store.AddGroup` registers it.
@@ -88,9 +88,10 @@ need:
 - `Target` and `Workspace.Exec` implement `soto exec`.
 - `Branches` lists the branches that the completions offer.
 
-The function `AddSetupScript` creates a setup script from the template. The
-template documents the `SOTO_*` variables, so it is in the same package as the
-code that sets them.
+The functions `AddSetupScript` and `AddTeardownScript` create a script from its
+template. The templates document the `SOTO_*` variables, so they are in the same
+package as the code that sets them. That code is the type `worktreeScript`,
+which runs both kinds of script, so both get the same environment.
 
 The type `source` is a source repository together with the rules that choose
 its remote and its base branch. `create` starts a new branch from that base, and
@@ -112,8 +113,9 @@ This package does not know the command line and formats no report:
   such as `ForceError` or `BaseError`. Its message says what is wrong and names
   no option or command. The fields of the error have what `cli` needs to add
   that advice, for example the `ForceReason` of a `ForceError`.
-- A `Runner` starts the programs of the user: setup scripts, the command of
-  `soto exec`, and the editor. It holds their environment and streams.
+- A `Runner` starts the programs of the user: setup and teardown scripts, the
+  command of `soto exec`, and the editor. It holds their environment and
+  streams.
 
 ### `internal/cli`
 
@@ -151,7 +153,8 @@ phase does not undo its work when one repository fails. Both commands are
 written so that a second run completes the first one: `create` reports an
 existing worktree as `exists`, and `remove` skips a member worktree that is
 already gone. The exception is a setup script that failed: `create` runs it
-again only with `--setup`.
+again only with `--setup`. A teardown script that failed runs again, because
+`remove` keeps its worktree.
 
 The check of `create` contacts the remote, so `PlanCreate` runs the check of
 each member in its own goroutine and collects the results in member order.
@@ -189,7 +192,8 @@ soto runs these git commands:
   `git worktree remove --force --force <dir>`
 - Detect changes: `git status --porcelain --untracked-files=normal`
 - Find the repositories of submodules: `git rev-parse --git-path modules`
-- Remove a worktree: `git worktree remove [--force] <dir>`
+- Remove a worktree:
+  `git -c status.showUntrackedFiles=normal worktree remove [--force] <dir>`
 - Test whether a branch is reachable:
   `git merge-base --is-ancestor <branch> <target>`
 - Test whether two branches have a commit in common:
@@ -256,7 +260,8 @@ These details prevent errors that are easy to make:
 - **Hidden untracked files.** The setting `status.showUntrackedFiles=no` hides
   untracked files from `git status`, and also from the check of
   `git worktree remove`, which then deletes them. soto overrides the setting
-  when it looks for changes.
+  when it looks for changes, and again when it removes the worktree, because a
+  teardown script can create files after the check.
 - **A branch merged by squash.** `git merge-tree --write-tree <base> <branch>`
   prints the tree that a merge would produce. If that tree equals the tree of
   `<base>`, the merge would add nothing, so the branch can be deleted. This

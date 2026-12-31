@@ -14,6 +14,7 @@ user:
 - Fetch the right base before a new branch starts.
 - Install dependencies and link the files that Git ignores.
 - Repeat all of this in every repository that a change covers.
+- Stop the services that belong to a worktree before it is deleted.
 - Know whether a worktree and its branch can be deleted without losing work.
 
 soto does this work. It calls the directory of a branch a workspace.
@@ -48,7 +49,8 @@ Every change must keep these principles. The linked records give the reasons.
 
 - **Commit, merge, rebase, or push branches.** This is work inside the
   worktrees (principle 1).
-- **Run a setup script that is stored in a repository** (principle 5).
+- **Run a setup or teardown script that is stored in a repository**
+  (principle 5).
 - **Put a group project inside another group project.** Every member of a group
   is a repository project.
   ([0001](decisions/0001-model-repositories-and-groups-as-one-concept-the-project.md))
@@ -61,7 +63,7 @@ needs a decision record before any code:
 - Clone repositories
 - Print structured output, such as JSON
 - Use a bare repository as the source repository of a project
-- Run a setup script for a group project
+- Run a setup or teardown script for a group project
 - Run on Windows
 
 ## Does a new capability belong in soto?

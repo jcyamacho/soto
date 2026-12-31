@@ -72,30 +72,35 @@ func TestProjectListShowsRepositoryThatSotoCannotUse(t *testing.T) {
 	wantContains(t, res.stderr, `soto: project "below": `)
 }
 
-func TestProjectSetupCreatesScriptFromTemplate(t *testing.T) {
-	w := newWorld(t)
-	api := w.repo("api")
-	w.group(api)
-	w.env["EDITOR"] = "true"
+func TestProjectScriptCommandsCreateScriptFromTemplate(t *testing.T) {
+	for command, title := range map[string]string{
+		"setup":    "# Setup script for new worktrees of this project.",
+		"teardown": "# Teardown script for worktrees of this project.",
+	} {
+		t.Run(command, func(t *testing.T) {
+			w := newWorld(t)
+			api := w.repo("api")
+			w.group(api)
+			w.env["EDITOR"] = "true"
 
-	w.ok(api, "project", "setup")
+			w.ok(api, "project", command)
 
-	script := filepath.Join(w.config, "projects", "api", "setup")
-	wantContains(t, readFile(t, script), "# Setup script for new worktrees of this project.")
+			script := filepath.Join(w.config, "projects", "api", command)
+			wantContains(t, readFile(t, script), title)
 
-	info, err := os.Stat(script)
-	if err != nil {
-		t.Fatal(err)
+			// Each template works without changes.
+			w.ok(api, "create", "x")
+			w.ok(api, "remove", "x")
+
+			// An existing script stays as it is.
+			writeFile(t, script, "#!/bin/sh\n", 0o755)
+			w.ok(api, "project", command)
+			wantEqual(t, readFile(t, script), "#!/bin/sh\n")
+
+			res := w.fails(1, w.home, "project", command, "-p", "checkout")
+			wantContains(t, res.stderr, "group project")
+		})
 	}
-	wantEqual(t, info.Mode().Perm()&0o111 != 0, true)
-
-	// An existing script stays as it is.
-	writeFile(t, script, "#!/bin/sh\n", 0o755)
-	w.ok(api, "project", "setup")
-	wantEqual(t, readFile(t, script), "#!/bin/sh\n")
-
-	res := w.fails(1, w.home, "project", "setup", "-p", "checkout")
-	wantContains(t, res.stderr, "group project")
 }
 
 func TestProjectSetupLetsInterruptedEditorCleanUp(t *testing.T) {

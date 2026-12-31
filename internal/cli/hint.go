@@ -43,6 +43,10 @@ func hint(err error) string {
 		return fmt.Sprintf("run it again with: soto create -p %s --setup %s", setup.ProjectID, quote(setup.Branch))
 	}
 
+	if _, ok := errors.AsType[*workspace.TeardownError](err); ok {
+		return "pass --no-teardown to remove the worktree without the script"
+	}
+
 	if base, ok := errors.AsType[*workspace.BaseError](err); ok {
 		return fmt.Sprintf("set base in %s or pass --base", base.File)
 	}

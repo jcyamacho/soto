@@ -9,7 +9,8 @@ These documents describe how soto works and how its code is organized. The
   layout. It also explains how soto selects the project of a command and how
   it registers projects.
 - [Configuration](configuration.md) describes the config directory, the
-  settings files, setup scripts, and the linked files of a group project.
+  settings files, setup and teardown scripts, and the linked files of a group
+  project.
 - [Commands](commands.md) describes what each command checks, changes, and
   prints, and lists the exit codes and the safety rules.
 - [Architecture](architecture.md) describes the packages, the Git commands

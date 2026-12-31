@@ -22,8 +22,8 @@ Read the document that owns your change, and follow it:
   rules.
 - **The workspace layout, project selection, or registration:**
   `docs/concepts.md`.
-- **The config directory, the settings files, setup scripts, linked files, or
-  environment variables:** `docs/configuration.md`.
+- **The config directory, the settings files, setup and teardown scripts, linked
+  files, or environment variables:** `docs/configuration.md`.
 - **Any code in `internal/`:** in `docs/architecture.md`, the section of the
   package and "Check first, then act". They own the package responsibilities
   and the rules for errors, states, and checks. Read these sections too when

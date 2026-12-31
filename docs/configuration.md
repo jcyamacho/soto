@@ -21,6 +21,7 @@ other value is an error.
     api/
       project.toml         path = "~/code/api"
       setup                optional setup script
+      teardown             optional teardown script
     checkout/
       project.toml         members = ["api", "web"]
       files/
@@ -31,9 +32,9 @@ The name of a project directory is the project id. The file system therefore
 guarantees that ids are unique.
 
 soto creates files in this directory in two cases: when it registers a
-project, and when `soto project setup` creates a missing setup script. soto
-never changes or deletes an existing file. To change a project, edit its
-files. To unregister a project, delete its directory.
+project, and when `soto project setup` or `soto project teardown` creates a
+missing script. soto never changes or deletes an existing file. To change a
+project, edit its files. To unregister a project, delete its directory.
 
 Because the directory contains only plain files, a user can keep it under
 version control.
@@ -163,6 +164,46 @@ cannot change what soto executes.
 as linking ignored files and installing dependencies, and opens it in an
 editor.
 
+## Teardown script
+
+A repository project can have a teardown script. It undoes what the setup
+script left outside the worktree, such as running containers, a server, or a
+database. The script is an executable file named exactly `teardown` in the
+project directory, next to `setup`.
+
+`soto remove` runs it in each worktree of that project before it deletes the
+worktree, so the script can still use the files in it. For example, this script
+deletes a database that the setup script created for the branch:
+
+```sh
+#!/bin/sh
+dropdb --if-exists "$SOTO_PROJECT-$SOTO_BRANCH"
+```
+
+The script gets the same environment and the same `SOTO_*` variables as the
+setup script. The rules about its output, its input, and an interrupt are the
+same too.
+
+More rules:
+
+- When the script fails or is not executable, soto keeps the worktree and its
+  branch, and reports `teardown-failed` for that repository. Run `soto remove`
+  again to repeat the script, or pass `--no-teardown` to remove the worktree
+  without it.
+- soto does not know whether the setup script ran. Write each step so that it
+  also works in a worktree that was never set up, or that is already partly
+  cleaned up.
+- Do not create files in the worktree. Git refuses to remove a worktree with
+  untracked files.
+- A group project has no teardown script of its own. soto runs the script of
+  each member, one after another, in the opposite order of `members`.
+- soto does not run the script when the user deletes the worktree without soto.
+
+soto runs teardown scripts only from the config directory, like setup scripts.
+
+`soto project teardown` creates the script from a template with common steps,
+such as stopping containers and deleting a database, and opens it in an editor.
+
 ## Linked files of a group project
 
 A group project can have a directory named `files` in its project directory.
@@ -183,13 +224,13 @@ that case.
 
 ## Environment variables
 
-| Variable              | Used for                                     |
-| --------------------- | -------------------------------------------- |
-| `SOTO_CONFIG_DIR`     | Location of the config directory             |
-| `XDG_CONFIG_HOME`     | Parent of the default config directory       |
-| `SOTO_WORKSPACE_ROOT` | Overrides `workspace_root` of `config.toml`  |
-| `SOTO_CD_FILE`        | File that receives the destination directory |
-| `VISUAL`, `EDITOR`    | Editor of `soto project setup`               |
+| Variable              | Used for                                      |
+| --------------------- | --------------------------------------------- |
+| `SOTO_CONFIG_DIR`     | Location of the config directory              |
+| `XDG_CONFIG_HOME`     | Parent of the default config directory        |
+| `SOTO_WORKSPACE_ROOT` | Overrides `workspace_root` of `config.toml`   |
+| `SOTO_CD_FILE`        | File that receives the destination directory  |
+| `VISUAL`, `EDITOR`    | Editor of `soto project setup` and `teardown` |
 
 The shell function sets `SOTO_CD_FILE`. See
 [Commands](commands.md#soto-shell-init).

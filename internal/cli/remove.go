@@ -14,6 +14,7 @@ type removeOptions struct {
 	force          bool
 	keepBranches   bool
 	deleteBranches bool
+	noTeardown     bool
 }
 
 func (o removeOptions) branchPolicy() workspace.BranchPolicy {
@@ -31,10 +32,12 @@ func (a *app) removeCommand() *cobra.Command {
 	var opts removeOptions
 
 	cmd := &cobra.Command{
-		Use:   "remove [-p <project>] [--force] [--keep-branches | --delete-branches] <branch>...",
+		Use:   "remove [-p <project>] [--force] [--no-teardown] [--keep-branches | --delete-branches] <branch>...",
 		Short: "Remove the workspaces of branches",
-		Long: "Removes one or more workspaces of one project. After it removes a worktree,\n" +
-			"soto deletes the local branch only when no change would be lost.",
+		Long: "Removes one or more workspaces of one project. Before it removes a worktree,\n" +
+			"soto runs the teardown script of its repository, and keeps the worktree when\n" +
+			"the script fails. After it removes a worktree, soto deletes the local branch\n" +
+			"only when no change would be lost.",
 		Args:                  checkArgs(cobra.MinimumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     a.completeBranches(&opts.project, a.branchesWithWorkspace),
@@ -47,6 +50,7 @@ func (a *app) removeCommand() *cobra.Command {
 
 	a.projectFlag(cmd, &opts.project)
 	cmd.Flags().BoolVar(&opts.force, "force", false, "discard changes, untracked files, and files that soto did not create")
+	cmd.Flags().BoolVar(&opts.noTeardown, "no-teardown", false, "do not run teardown scripts")
 	cmd.Flags().BoolVar(&opts.keepBranches, "keep-branches", false, "keep every branch")
 	cmd.Flags().BoolVar(&opts.deleteBranches, "delete-branches", false, "delete every branch, also with commits that exist nowhere else")
 	cmd.MarkFlagsMutuallyExclusive("keep-branches", "delete-branches")
@@ -61,14 +65,19 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 	}
 
 	plan, err := a.workspaces.PlanRemove(ctx, p, opts.branches, a.env.Dir, workspace.RemoveOptions{
-		Force:    opts.force,
-		Branches: opts.branchPolicy(),
+		Force:        opts.force,
+		Branches:     opts.branchPolicy(),
+		SkipTeardown: opts.noTeardown,
 	})
 	if err != nil {
 		return err
 	}
 
-	if err := plan.Execute(ctx, newReport(a.env.Stderr, p)); err != nil {
+	// The report goes to standard error, and so does the output of the teardown
+	// scripts. Standard output stays empty.
+	runner := a.runner(a.env.Stderr)
+
+	if err := plan.Execute(ctx, runner, newReport(a.env.Stderr, p)); err != nil {
 		return reportedError{err}
 	}
 

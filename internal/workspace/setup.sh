@@ -8,6 +8,9 @@
 #   SOTO_WORKSPACE  the workspace directory
 #   SOTO_PROJECT    the project id
 #   SOTO_BRANCH     the branch
+#
+# "soto project teardown" edits the script that undoes what these steps leave
+# outside the worktree, such as running containers.
 set -e
 
 # Link ignored files that exist in the source repository. All worktrees share

@@ -89,6 +89,16 @@ func (e *SetupError) Error() string { return e.Err.Error() }
 
 func (e *SetupError) Unwrap() error { return e.Err }
 
+// TeardownError reports a teardown script that failed. The worktree stays, and
+// RemoveOptions.SkipTeardown removes it without the script.
+type TeardownError struct {
+	Err error
+}
+
+func (e *TeardownError) Error() string { return e.Err.Error() }
+
+func (e *TeardownError) Unwrap() error { return e.Err }
+
 // BaseError reports that create has no commit to start a new branch from.
 type BaseError struct {
 	Reason string

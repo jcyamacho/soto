@@ -28,7 +28,17 @@ func (e *Error) Error() string {
 		msg = e.Err.Error()
 	}
 
-	return fmt.Sprintf("git %s: %s", e.Args[0], msg)
+	return fmt.Sprintf("git %s: %s", e.command(), msg)
+}
+
+// command is the name of the git command, which comes after a setting for that
+// command alone.
+func (e *Error) command() string {
+	if e.Args[0] == "-c" {
+		return e.Args[2]
+	}
+
+	return e.Args[0]
 }
 
 func (e *Error) Unwrap() error { return e.Err }
@@ -520,7 +530,9 @@ func (r Repo) createBranch(ctx context.Context, branch, start string) error {
 // RemoveWorktree removes the worktree at dir. With force, Git also removes a
 // worktree that has changes or untracked files.
 func (r Repo) RemoveWorktree(ctx context.Context, dir string, force bool) error {
-	args := []string{"worktree", "remove"}
+	// Git refuses to remove a worktree with untracked files, but does not see
+	// them when status.showUntrackedFiles hides them.
+	args := []string{"-c", "status.showUntrackedFiles=normal", "worktree", "remove"}
 	if force {
 		args = append(args, "--force")
 	}

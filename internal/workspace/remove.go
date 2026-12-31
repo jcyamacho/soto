@@ -31,6 +31,8 @@ type RemoveOptions struct {
 	// create.
 	Force    bool
 	Branches BranchPolicy
+	// SkipTeardown removes the worktrees without running the teardown scripts.
+	SkipTeardown bool
 }
 
 // RemovePlan is the result of a check step that found no problem.
@@ -255,6 +257,9 @@ func inspectGroupDir(ws Workspace) (groupDirContent, error) {
 type RemoveReporter interface {
 	// Removed reports the worktree of one repository.
 	Removed(result RemoveResult)
+	// TeardownFailed reports a worktree that stays because the teardown script
+	// of its repository failed. The error is a TeardownError.
+	TeardownFailed(repoID string, err error)
 	// DirFailed reports that soto could not remove the directory of a group
 	// workspace.
 	DirFailed(err error)
@@ -272,15 +277,15 @@ type RemoveResult struct {
 	Err error
 }
 
-// Execute removes the worktrees, the links, and the workspace directories,
-// and deletes branches according to the branch policy. It continues after a
-// failure, and running remove again completes the removal. The error joins every
-// failure that it reported.
-func (p *RemovePlan) Execute(ctx context.Context, reporter RemoveReporter) error {
+// Execute runs the teardown scripts, removes the worktrees, the links, and the
+// workspace directories, and deletes branches according to the branch policy. It
+// continues after a failure, and running remove again completes the removal. The
+// error joins every failure that it reported.
+func (p *RemovePlan) Execute(ctx context.Context, runner Runner, reporter RemoveReporter) error {
 	var failures []error
 
 	for _, item := range p.removals {
-		failures = append(failures, p.removeWorkspace(ctx, item, reporter))
+		failures = append(failures, p.removeWorkspace(ctx, runner, item, reporter))
 	}
 
 	// os.Remove deletes only an empty directory, so this removes the
@@ -290,11 +295,26 @@ func (p *RemovePlan) Execute(ctx context.Context, reporter RemoveReporter) error
 	return errors.Join(failures...)
 }
 
-func (p *RemovePlan) removeWorkspace(ctx context.Context, item removal, reporter RemoveReporter) error {
+func (p *RemovePlan) removeWorkspace(ctx context.Context, runner Runner, item removal, reporter RemoveReporter) error {
 	var failures []error
 
+	keep := map[string]bool{}
+
+	// Create runs the setup scripts in the order of the members when every
+	// worktree exists. The teardown scripts undo them in the opposite order,
+	// before soto removes the first worktree.
+	for _, member := range slices.Backward(item.ws.Members) {
+		if err := p.runTeardown(ctx, runner, item.ws, member); err != nil {
+			err = &TeardownError{Err: err}
+			reporter.TeardownFailed(member.Repo.ID, err)
+
+			failures = append(failures, fmt.Errorf("%s: %w", member.Repo.ID, err))
+			keep[member.Repo.ID] = true
+		}
+	}
+
 	for _, member := range item.ws.Members {
-		if member.Worktree == WorktreeAbsent {
+		if member.Worktree == WorktreeAbsent || keep[member.Repo.ID] {
 			continue
 		}
 
@@ -319,6 +339,24 @@ func (p *RemovePlan) removeWorkspace(ctx context.Context, item removal, reporter
 	}
 
 	return nil
+}
+
+// runTeardown runs the teardown script of one repository in its worktree. It does
+// nothing without a script, or without the directory in which the script runs.
+func (p *RemovePlan) runTeardown(ctx context.Context, runner Runner, ws Workspace, member Member) error {
+	if p.opts.SkipTeardown || member.Worktree != WorktreePresent {
+		return nil
+	}
+
+	script := worktreeScript{
+		file:      member.Repo.TeardownScript(),
+		repo:      member.Repo,
+		branch:    ws.Branch,
+		worktree:  member.Dir,
+		workspace: ws.Dir,
+	}
+
+	return script.run(ctx, runner)
 }
 
 // removeMember removes one worktree and decides about the branch of the

@@ -28,3 +28,4 @@ Each design decision has one record, in the MADR 4.0.0 format.
 13. [Run any command in a workspace with `soto exec`](0013-run-any-command-in-a-workspace-with-soto-exec.md)
 14. [Continue with the local state when the remote cannot be reached](0014-continue-with-the-local-state-when-the-remote-cannot-be-reached.md)
 15. [Run a setup script again only on request](0015-run-a-setup-script-again-only-on-request.md)
+16. [Undo a setup with a `teardown` script before the worktree is removed](0016-undo-a-setup-with-a-teardown-script-before-the-worktree-is-removed.md)

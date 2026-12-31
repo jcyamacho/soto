@@ -21,7 +21,7 @@ func (a *app) projectCommand() *cobra.Command {
 		RunE:  helpOrUnknown,
 	}
 
-	cmd.AddCommand(a.projectAddCommand(), a.projectListCommand(), a.projectSetupCommand())
+	cmd.AddCommand(a.projectAddCommand(), a.projectListCommand(), a.projectSetupCommand(), a.projectTeardownCommand())
 
 	return cmd
 }
@@ -222,14 +222,9 @@ func (a *app) projectSetupCommand() *cobra.Command {
 }
 
 func (a *app) editSetup(ctx context.Context, opts projectSetupOptions) error {
-	p, err := a.project(ctx, opts.project)
+	repo, err := a.repositoryWithScripts(ctx, opts.project)
 	if err != nil {
 		return err
-	}
-
-	repo, ok := p.Repository()
-	if !ok {
-		return fmt.Errorf("project %q is a group project, and only a repository project has a setup script", p.ID)
 	}
 
 	if err := workspace.AddSetupScript(repo); err != nil {
@@ -237,6 +232,60 @@ func (a *app) editSetup(ctx context.Context, opts projectSetupOptions) error {
 	}
 
 	return a.edit(ctx, repo.SetupScript())
+}
+
+type projectTeardownOptions struct {
+	project string
+}
+
+func (a *app) projectTeardownCommand() *cobra.Command {
+	var opts projectTeardownOptions
+
+	cmd := &cobra.Command{
+		Use:   "teardown [-p <project>]",
+		Short: "Edit the teardown script of a repository project",
+		Long: "Opens the teardown script of a repository project in the editor named by\n" +
+			"$VISUAL or $EDITOR. If the script does not exist, soto first creates it\n" +
+			"from a template and makes it executable.",
+		Args:                  checkArgs(cobra.NoArgs),
+		DisableFlagsInUseLine: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.editTeardown(cmd.Context(), opts)
+		},
+	}
+
+	a.projectFlag(cmd, &opts.project)
+
+	return cmd
+}
+
+func (a *app) editTeardown(ctx context.Context, opts projectTeardownOptions) error {
+	repo, err := a.repositoryWithScripts(ctx, opts.project)
+	if err != nil {
+		return err
+	}
+
+	if err := workspace.AddTeardownScript(repo); err != nil {
+		return err
+	}
+
+	return a.edit(ctx, repo.TeardownScript())
+}
+
+// repositoryWithScripts returns the repository of a repository project. It fails
+// for a group project, which has no scripts of its own.
+func (a *app) repositoryWithScripts(ctx context.Context, id string) (config.Repository, error) {
+	p, err := a.project(ctx, id)
+	if err != nil {
+		return config.Repository{}, err
+	}
+
+	repo, ok := p.Repository()
+	if !ok {
+		return config.Repository{}, fmt.Errorf("project %q is a group project, and only a repository project has setup and teardown scripts", p.ID)
+	}
+
+	return repo, nil
 }
 
 func (a *app) edit(ctx context.Context, file string) error {

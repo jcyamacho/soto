@@ -6,8 +6,8 @@ holds one Git worktree, or one worktree in each of several repositories that
 change together.
 
 soto finds the base of a new branch, creates the worktrees, and runs your setup
-scripts. `soto remove` then removes the worktrees, and the branches that lose no
-change.
+scripts. `soto remove` then runs your teardown scripts, and removes the
+worktrees and the branches that lose no change.
 
 "Soto" is the Spanish word for a small grove. A workspace is a small group of
 worktrees.
@@ -74,6 +74,7 @@ the destination path, so a script or an agent can run
 | `soto project add --id <id> --member …` | Registers a group project                              |
 | `soto project list`                     | Lists the registered projects                          |
 | `soto project setup`                    | Edits the setup script of a repository project         |
+| `soto project teardown`                 | Edits the teardown script of a repository project      |
 | `soto shell init <zsh\|bash\|fish>`     | Prints the shell function and the completions          |
 
 Every command that acts on a project takes `-p <project>`. Without it, soto
@@ -84,8 +85,8 @@ current repository when no project has it.
 Standard output carries only the result that another program can use: the
 workspace path, a table, or the output of the command that `exec` runs.
 Reports go to standard error. The exit code is 0 on success, 1 when a check, a
-repository, a setup script, or a command failed, and 2 when the command line
-is invalid.
+repository, a script, or a command failed, and 2 when the command line is
+invalid.
 
 ## Layout
 
@@ -110,6 +111,7 @@ or deletes an existing file.
     api/
       project.toml         path = "~/code/api"
       setup                optional setup script
+      teardown             optional teardown script
     checkout/
       project.toml         members = ["api", "web"]
       files/
@@ -154,8 +156,17 @@ variables `SOTO_PROJECT`, `SOTO_BRANCH`, `SOTO_SOURCE`, `SOTO_WORKTREE`, and
 opens it in `$VISUAL` or `$EDITOR`. If the script fails, run it again with
 `soto create --setup <branch>`.
 
-soto runs setup scripts only from the config directory, never a script that
-comes from a repository.
+### Teardown script
+
+An executable file named `teardown`, next to `setup`, undoes what the setup left
+outside the worktree, such as running containers. `soto remove` runs it with the
+same variables before it deletes each worktree of that project. If the script
+fails, soto keeps the worktree. Run `soto remove` again, or pass `--no-teardown`
+to remove the worktree without the script. `soto project teardown` creates the
+script from a template and opens it in the editor.
+
+soto runs both scripts only from the config directory, never a script that comes
+from a repository.
 
 ## Development
 

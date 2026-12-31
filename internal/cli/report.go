@@ -101,6 +101,11 @@ func (r report) Removed(result workspace.RemoveResult) {
 	r.line(result.RepoID, "removed", removalDetail(result))
 }
 
+// TeardownFailed implements workspace.RemoveReporter.
+func (r report) TeardownFailed(repoID string, err error) {
+	r.line(repoID, "teardown-failed", withHint(err))
+}
+
 // DirFailed implements workspace.RemoveReporter.
 func (r report) DirFailed(err error) { logf(r.w, "soto: %v", err) }
 

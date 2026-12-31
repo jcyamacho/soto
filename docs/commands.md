@@ -13,14 +13,14 @@ Every command accepts `--help`. `soto --version` prints the version.
   `project list`, the shell code for `shell init`, or the standard output of
   the command that `exec` runs. Paths are absolute.
 - Standard error contains the report for each repository, warnings, error
-  messages, the output of setup scripts, and the standard error of the
-  command that `exec` runs.
+  messages, the output of setup and teardown scripts, and the standard error
+  of the command that `exec` runs.
 
-| Exit code | Meaning                                                              |
-| --------- | -------------------------------------------------------------------- |
-| 0         | The command completed for every repository                           |
-| 1         | A check failed, or a repository, a setup script, or a command failed |
-| 2         | The command line is invalid                                          |
+| Exit code | Meaning                                                        |
+| --------- | -------------------------------------------------------------- |
+| 0         | The command completed for every repository                     |
+| 1         | A check failed, or a repository, a script, or a command failed |
+| 2         | The command line is invalid                                    |
 
 `create`, `remove`, and `exec` write one report line for each repository:
 
@@ -192,8 +192,8 @@ pass the branch.
 ## `soto remove`
 
 ```text
-soto remove [-p <project>] [--force] [--keep-branches | --delete-branches]
-            <branch>...
+soto remove [-p <project>] [--force] [--no-teardown]
+            [--keep-branches | --delete-branches] <branch>...
 ```
 
 Removes one or more workspaces of one project. At least one branch is
@@ -226,7 +226,24 @@ soto reports every failed check of every workspace.
 check the worktrees, and discards the changes, the submodules, and the other
 files.
 
-### Step 2: remove
+### Step 2: tear down
+
+soto runs the teardown script of each repository in its worktree. It runs the
+scripts of a group workspace one after another, in the opposite order of
+`members`, before it removes the first worktree. `--no-teardown` skips the
+scripts, and `--force` does not.
+
+A script that is not executable or that exits with an error is reported as
+`teardown-failed`. soto keeps the worktree and the branch of that repository,
+continues with the others, and exits with code 1. Running the same command again
+runs the script again and completes the removal.
+
+soto does not run the script when the directory of the worktree was deleted,
+because the script has no place to run.
+
+See [Configuration](configuration.md#teardown-script) for the script.
+
+### Step 3: remove
 
 soto removes each worktree with `git worktree remove`, removes the links, and
 removes the workspace directory. soto also removes
@@ -236,6 +253,9 @@ workspace root.
 If a repository fails in this step, soto continues with the others, reports
 the failure, and exits with code 1. The directory of a group workspace stays
 when a member failed. Running the same command again completes the removal.
+
+Without `--force`, a worktree also stays when it has new changes or untracked
+files since the check, for example files that the teardown script created.
 
 ### Branches
 
@@ -407,16 +427,17 @@ registered repository project, and no member can appear twice.
 
 `add` fails if the id exists.
 
-## `soto project setup`
+## `soto project setup` and `soto project teardown`
 
 ```text
 soto project setup [-p <project>]
+soto project teardown [-p <project>]
 ```
 
-Opens the setup script of a repository project in the editor named by
-`$VISUAL` or `$EDITOR`. If the script does not exist, soto first creates it
-from a template and makes it executable. The template documents the `SOTO_*`
-variables and contains commented examples.
+Opens the setup script or the teardown script of a repository project in the
+editor named by `$VISUAL` or `$EDITOR`. If the script does not exist, soto first
+creates it from a template and makes it executable. Each template documents the
+`SOTO_*` variables and contains commented examples.
 
 The editor gets the environment of soto, except `SOTO_CD_FILE`. When soto
 receives an interrupt or a termination signal, it sends `SIGTERM` to the
@@ -475,6 +496,6 @@ These rules apply to every command:
   removes a source repository.
 - soto never replaces an existing file when it creates links.
 - soto never changes or deletes an existing file in the config directory.
-- soto runs only the setup scripts in the config directory and the commands
-  that the user passes to `soto exec`. soto never runs a script that comes from
-  a repository on its own.
+- soto runs only the setup and teardown scripts in the config directory and the
+  commands that the user passes to `soto exec`. soto never runs a script that
+  comes from a repository on its own.

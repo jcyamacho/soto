@@ -53,6 +53,9 @@ func (r Repository) File() string { return projectFilePath(r.Dir) }
 // SetupScript is the path of the setup script of the repository project.
 func (r Repository) SetupScript() string { return filepath.Join(r.Dir, "setup") }
 
+// TeardownScript is the path of the teardown script of the repository project.
+func (r Repository) TeardownScript() string { return filepath.Join(r.Dir, "teardown") }
+
 // Project is a registered project with a valid configuration.
 type Project struct {
 	ID string
