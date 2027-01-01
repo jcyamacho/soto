@@ -68,7 +68,9 @@ func hint(err error) string {
 
 func forceHint(reason workspace.ForceReason) string {
 	switch reason {
-	case workspace.ForceDirty, workspace.ForceForeignFiles:
+	case workspace.ForceDirty:
+		return "commit them, stash them with git stash -u, or pass --force to discard them"
+	case workspace.ForceForeignFiles:
 		return "pass --force to discard them"
 	case workspace.ForceOtherBranch, workspace.ForceDeletedDir, workspace.ForceSubmodules:
 		return "pass --force to remove it"

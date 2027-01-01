@@ -15,7 +15,7 @@ func TestRemoveRefusesChangesAndForceDiscardsThem(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "untracked.txt"), "work\n", 0o644)
 
 	res := w.fails(1, api, "remove", "x")
-	wantContains(t, res.stderr, "uncommitted changes or untracked files")
+	wantContains(t, res.stderr, "uncommitted changes or untracked files; commit them, stash them with git stash -u, or pass --force to discard them")
 	wantEqual(t, exists(dir), true)
 
 	res = w.ok(api, "remove", "--force", "x")
