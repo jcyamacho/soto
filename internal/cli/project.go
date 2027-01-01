@@ -45,7 +45,9 @@ func (a *app) projectAddCommand() *cobra.Command {
 		Short: "Register a repository project or a group project",
 		Long: "The first form registers the repository at <path> as a repository project.\n" +
 			"<path> defaults to the current directory, and --id defaults to the directory name.\n" +
-			"The second form registers a group project of registered repository projects.",
+			"The second form registers a group project of registered repository projects.\n" +
+			"It also creates the directory \"files\" of the group project. soto links the files\n" +
+			"in that directory into every workspace of the group project.",
 		Args:                  checkArgs(cobra.MaximumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -117,6 +119,7 @@ func (a *app) addGroup(opts projectAddOptions) error {
 	}
 
 	logf(a.env.Stderr, "registered project %q with members %s", p.ID, strings.Join(opts.members, ", "))
+	logf(a.env.Stderr, "soto links the files in %s into every workspace of the project", config.Tilde(p.FilesDir(), a.env.Home))
 
 	return nil
 }

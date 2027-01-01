@@ -91,7 +91,7 @@ func (p Project) TeardownScript() string { return teardownScriptPath(p.Dir) }
 
 // FilesDir is the directory whose entries soto links into every workspace of
 // a group project.
-func (p Project) FilesDir() string { return filepath.Join(p.Dir, "files") }
+func (p Project) FilesDir() string { return filesDirPath(p.Dir) }
 
 // WorkspacesDir is the directory that holds the workspaces of the project.
 func (p Project) WorkspacesDir() string { return filepath.Join(p.WorkspaceRoot, p.ID) }
@@ -163,6 +163,10 @@ func setupScriptPath(dir string) string {
 
 func teardownScriptPath(dir string) string {
 	return filepath.Join(dir, "teardown")
+}
+
+func filesDirPath(dir string) string {
+	return filepath.Join(dir, "files")
 }
 
 // definition is the content of one project directory. It names the members of a
@@ -400,7 +404,8 @@ func (s *Store) AddRepository(id, path string) (Project, error) {
 }
 
 // AddGroup registers a group project. Every member must be the id of a
-// registered repository project.
+// registered repository project. The new project has an empty directory for its
+// linked files.
 func (s *Store) AddGroup(id string, members []string) (Project, error) {
 	reg, err := s.readRegistry()
 	if err != nil {
@@ -424,6 +429,7 @@ func (s *Store) AddGroup(id string, members []string) (Project, error) {
 
 // writeProject creates the directory of a project together with its
 // configuration file, so no other process sees the directory without the file.
+// A group project also gets its directory for linked files.
 func (s *Store) writeProject(id string, file projectFile) error {
 	if !validID(id) {
 		return fmt.Errorf("%q is not a valid project id: %w", id, ErrInvalidID)
@@ -454,6 +460,12 @@ func (s *Store) writeProject(id string, file projectFile) error {
 
 	if err := os.WriteFile(projectFilePath(staged), content.Bytes(), 0o644); err != nil {
 		return err
+	}
+
+	if len(file.Members) > 0 {
+		if err := os.Mkdir(filesDirPath(staged), 0o755); err != nil {
+			return err
+		}
 	}
 
 	// Rename fails when the directory exists, so an existing project is never

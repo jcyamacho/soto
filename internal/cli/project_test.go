@@ -50,6 +50,24 @@ func TestProjectAddAndList(t *testing.T) {
 	wantContains(t, res.stderr, "broken/project.toml")
 }
 
+func TestProjectAddCreatesFilesDirectoryOfGroup(t *testing.T) {
+	w := newWorld(t)
+	w.ok(w.repo("api"), "project", "add")
+
+	res := w.ok(w.home, "project", "add", "--id", "checkout", "--member", "api")
+
+	files := filepath.Join(w.config, "projects", "checkout", "files")
+	wantEqual(t, exists(files), true)
+	wantContains(t, res.stderr, "~/.config/soto/projects/checkout/files")
+
+	// soto does not link files into the worktree of a repository project.
+	wantEqual(t, exists(filepath.Join(w.config, "projects", "api", "files")), false)
+
+	writeFile(t, filepath.Join(files, "AGENTS.md"), "notes\n", 0o644)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	wantEqual(t, readFile(t, filepath.Join(w.workspace("checkout", "x"), "AGENTS.md")), "notes\n")
+}
+
 func TestProjectListShowsRepositoryThatSotoCannotUse(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")

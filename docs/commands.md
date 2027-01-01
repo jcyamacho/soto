@@ -443,7 +443,10 @@ current directory, and `--id` defaults to the directory name of the
 repository. soto stores the main worktree of the repository at `<path>`.
 
 The second form registers a group project. Every member must be the id of a
-registered repository project, and no member can appear twice.
+registered repository project, and no member can appear twice. soto also creates
+the empty directory `files` of the project, and prints its path. soto links the
+files in it into every workspace of the group. See
+[Linked files](configuration.md#linked-files-of-a-group-project).
 
 `add` fails if the id exists.
 

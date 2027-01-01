@@ -115,7 +115,10 @@ file and the rule. `soto project list` still runs and marks the project as
 
 ## Linked files of a group project
 
-A group project can have a directory named `files` in its project directory.
+A group project has a directory named `files` in its project directory.
+`soto project add` creates it empty. If the directory is missing, for example in
+a project that the user wrote by hand, the user can create it.
+
 When soto creates or completes a workspace of the group project, it creates a
 symbolic link in the workspace directory for every entry directly inside
 `files`. An entry that is a directory is linked as one directory.

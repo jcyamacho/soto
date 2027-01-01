@@ -113,8 +113,9 @@ Details:
 ## Registration
 
 Registration creates the directory `projects/<id>` in the config directory,
-with a `project.toml` file. soto never registers a project twice: registration
-fails when the id exists.
+with a `project.toml` file. A group project also gets an empty directory `files`
+for its [linked files](configuration.md#linked-files-of-a-group-project). soto
+never registers a project twice: registration fails when the id exists.
 
 ### Automatic registration
 
