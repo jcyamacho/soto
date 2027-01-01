@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Setup script for new workspaces of this group project.
 # soto runs it once in each new workspace, after the setup scripts of all
 # members. It runs again with "soto create --setup", and when soto adds a member
@@ -21,10 +21,12 @@
 # outside the workspace, such as running containers.
 set -e
 
-# Start the containers that the members share. Without a name, Compose uses the
-# name of the directory "api", which every workspace has.
+# === Start the shared containers ===
+# The name keeps the containers of each workspace separate.
+
 # name=$(printf '%s' "$SOTO_PROJECT-$SOTO_BRANCH" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')
 # docker compose --project-name "$name" --file api/compose.yaml up --detach
 
-# Use the package in "api" as a dependency of "web".
+# === Use the package in "api" as a dependency of "web" ===
+
 # (cd web && npm install --no-save ../api)

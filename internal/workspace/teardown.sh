@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Teardown script for worktrees of this project.
 # "soto remove" runs it inside each worktree before it deletes the worktree. If
 # it fails, the worktree stays, and the next "soto remove" runs it again. Every
@@ -11,11 +11,12 @@
 #   SOTO_BRANCH     the branch
 set -e
 
-# Stop the containers of the worktree and delete their volumes. Start them with
-# the same name. Without a name, Compose uses the name of the directory, which
-# worktrees of other workspaces can have too.
+# === Stop the containers and delete their volumes ===
+# Start them with the same name in the setup script.
+
 # name=$(printf '%s' "$SOTO_PROJECT-$SOTO_BRANCH" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')
 # docker compose --project-name "$name" down --volumes
 
-# Delete the database of the branch.
+# === Delete the database of the branch ===
+
 # dropdb --if-exists "$SOTO_PROJECT-$SOTO_BRANCH"
