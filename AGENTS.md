@@ -22,16 +22,18 @@ Read the document that owns your change, and follow it:
   rules.
 - **The workspace layout, project selection, or registration:**
   `docs/concepts.md`.
-- **The config directory, the settings files, setup and teardown scripts, linked
-  files, or environment variables:** `docs/configuration.md`.
+- **The config directory, the settings files, linked files, or environment
+  variables:** `docs/configuration.md`.
+- **Setup and teardown scripts:** `docs/scripts.md`. It owns when they run, what
+  they receive, and what happens when they fail.
 - **Any code in `internal/`:** in `docs/architecture.md`, the section of the
   package and "Check first, then act". They own the package responsibilities
   and the rules for errors, states, and checks. Read these sections too when
   they apply:
   - "How soto uses Git" for a Git operation
   - "Command line" for an error message or an exit code
-  - "Dependencies" for a new module
-  - "Tests" for a test
+- **A new module, a test, a linter rule, or the release process:**
+  `docs/development.md`.
 
 ## Rules
 
@@ -48,7 +50,7 @@ Read the document that owns your change, and follow it:
 Install the pinned tools once with `mise install`. After a code change,
 `mise run check` must pass before you report the change as complete. If mise
 cannot run, run the commands of its three tasks, which "Checks" in
-`docs/architecture.md` lists, and say so.
+`docs/development.md` lists, and say so.
 
 The tests do not execute the shell functions in `internal/cli/shell`, and they
 do not draw the picker of `soto switch` on a terminal. After a change to

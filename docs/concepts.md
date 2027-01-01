@@ -72,6 +72,14 @@ Two branches of one project can map to the same directory name, for example
   repository project is therefore absent from the list after the user moves its
   worktree to another branch with `git switch`.
 
+### Worktrees created by other tools
+
+soto recognizes a worktree that another tool created when it selects the project
+from the current directory. `list`, `switch`, and `remove` see only the
+workspace root. To bring the branch into soto, remove the worktree with
+`git worktree remove`, then run `soto create` with the same branch. soto reuses
+the local branch, so no commit is lost.
+
 ## How soto selects the project
 
 Every command that acts on one project uses the first rule that matches:

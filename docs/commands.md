@@ -28,6 +28,21 @@ Every command accepts `--help`. `soto --version` prints the version.
 <project id>  <status>  <detail>
 ```
 
+## Safety rules
+
+These rules apply to every command:
+
+- soto deletes a branch with unmerged commits only with `--delete-branches`.
+- soto never deletes a branch whose name is the name of the base branch.
+- soto removes a worktree with uncommitted changes only with `--force`.
+- soto removes only worktrees that are inside a workspace root. soto never
+  removes a source repository.
+- soto never replaces an existing file when it creates links.
+- soto never changes or deletes an existing file in the config directory.
+- soto runs only the setup and teardown scripts in the config directory and the
+  commands that the user passes to `soto exec`. soto never runs a script that
+  comes from a repository on its own.
+
 ## `soto create`
 
 ```text
@@ -137,24 +152,17 @@ It has no upstream until the user pushes it.
 
 ### Step 3: link and set up
 
-For a group project, soto creates the links for the entries of the `files`
-directory. Then soto runs the setup script of each repository whose worktree
-is new in this run, one after another, in the order of `members`. With
-`--setup`, soto runs the scripts also in the worktrees that already exist.
-`--no-setup` skips the scripts.
+For a group project, soto first creates the links for the
+[linked files](configuration.md#linked-files-of-a-group-project). Then soto runs
+the setup script of each repository whose worktree is new in this run, and after
+them the setup script of the group project.
 
-After these scripts, soto runs the setup script of the group project once, in
-the workspace directory. It does so when at least one worktree is new in this
-run, or with `--setup`. soto does not run it when the worktree or the setup
-script of a member failed in this run.
+With `--setup`, soto runs the scripts also in the worktrees that already exist.
+`--no-setup` skips all scripts.
 
-A script that is not executable or that exits with an error is reported as
-`setup-failed`. soto continues with the other scripts and exits with code 1.
-The worktree stays, and the next `create` reports it as `exists` and does not
-run the script. To run it again, use `soto create --setup <branch>`. The report
-of the failure contains that command.
-
-See [Configuration](configuration.md#setup-script) for these features.
+When a script fails, soto reports `setup-failed`, keeps the worktree, and exits
+with code 1. [Setup and teardown scripts](scripts.md) has the order, the
+conditions, and how to run a failed script again.
 
 ### Result
 
@@ -233,28 +241,17 @@ files.
 
 ### Step 2: tear down
 
-For a group project, soto first runs the teardown script of the group project
-once, in the workspace directory.
+For a group project, soto first runs the teardown script of the group project.
+Then soto runs the teardown script of each repository in its worktree, before it
+removes the first worktree. `--no-teardown` skips all of these scripts, and
+`--force` does not.
 
-Then soto runs the teardown script of each repository in its worktree. It runs
-the scripts of a group workspace one after another, in the opposite order of
-`members`, before it removes the first worktree. `--no-teardown` skips all of
-these scripts, and `--force` does not.
+When a script fails, soto reports `teardown-failed` and exits with code 1. soto
+keeps the worktree and the branch of that repository, or the whole workspace
+when the script of the group project failed. Running the same command again runs
+the scripts again and completes the removal.
 
-A script that is not executable or that exits with an error is reported as
-`teardown-failed`, and soto exits with code 1:
-
-- When the script of a repository fails, soto keeps the worktree and the branch
-  of that repository, and continues with the others.
-- When the script of the group project fails, soto runs no other script in that
-  workspace and removes nothing from it. soto continues with the next workspace.
-
-Running the same command again runs the scripts again and completes the removal.
-
-soto does not run the script of a repository when the directory of its worktree
-was deleted, because the script has no place to run.
-
-See [Configuration](configuration.md#teardown-script) for the script.
+[Setup and teardown scripts](scripts.md) has the order and the conditions.
 
 ### Step 3: remove
 
@@ -291,16 +288,18 @@ The base branch here is `<remote>/<base>`, or the default branch that Git
 recorded locally for the remote. `remove` does not fetch. It decides from the
 remote state that Git already has locally.
 
-In a repository that uses no remote, the base branch is the local branch
-`<base>`. `remove` decides from Git alone whether the remote has branches. Without the `base` key, it is the branch that is
-checked out in the source repository. If the source repository has a detached
-HEAD, there is no base branch, and soto checks only the upstream.
+In a repository that [uses no remote](#the-remote-of-a-repository), the base
+branch is the local branch `<base>`. Without the `base` key, the base branch is
+the branch that is checked out in the source repository. If the source
+repository has a detached HEAD, there is no base branch, and soto checks only
+the upstream. Because `remove` does not contact the remote, it decides from Git
+alone whether the remote has branches.
 
 In a repository that uses a remote, the base branch is unknown when the
 project has no `base` key and Git has no record of the default branch. This
 can happen, for example, when no `create` reached the remote since the first
-push. soto then keeps the branch, because it could be the base branch. To let soto decide, set
-`base` or run `git remote set-head <remote> --auto`.
+push. soto then keeps the branch, because it could be the base branch. To let
+soto decide, set `base` or run `git remote set-head <remote> --auto`.
 
 The options change this behavior:
 
@@ -427,6 +426,11 @@ project with an invalid configuration is `invalid`. For `unusable` and
 `invalid`, soto writes the reason to standard error. A group project does not
 show the state of its members, because each one has its own row.
 
+Automatic registration can leave a project whose repository was later deleted.
+soto does not delete a `missing` project, because its directory can contain a
+setup script. To unregister the project, delete its directory in the config
+directory.
+
 ## `soto project add`
 
 ```text
@@ -513,18 +517,3 @@ Completions offer:
 Without shell integration, every command still works. `create` and `switch`
 print the destination path, so a script or an agent can run
 `cd "$(soto create fix-login)"`.
-
-## Safety rules
-
-These rules apply to every command:
-
-- soto deletes a branch with unmerged commits only with `--delete-branches`.
-- soto never deletes a branch whose name is the name of the base branch.
-- soto removes a worktree with uncommitted changes only with `--force`.
-- soto removes only worktrees that are inside a workspace root. soto never
-  removes a source repository.
-- soto never replaces an existing file when it creates links.
-- soto never changes or deletes an existing file in the config directory.
-- soto runs only the setup and teardown scripts in the config directory and the
-  commands that the user passes to `soto exec`. soto never runs a script that
-  comes from a repository on its own.

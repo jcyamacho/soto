@@ -31,7 +31,8 @@ other value is an error.
 ```
 
 The name of a project directory is the project id. The file system therefore
-guarantees that ids are unique.
+guarantees that ids are unique. [Setup and teardown scripts](scripts.md)
+describes the files `setup` and `teardown`.
 
 soto creates files in this directory in two cases: when it registers a
 project, and when `soto project setup` or `soto project teardown` creates a
@@ -85,15 +86,15 @@ Rules:
 - `workspace_root` replaces the global workspace root for that project only.
 - `path` and `workspace_root` must be absolute or start with `~`. A relative
   path is an error.
-- `remote` is the name of a remote of the repository. Without it, soto uses
-  `origin`, or the only remote when no remote is named `origin`. With several
-  remotes and no `origin`, `soto create` fails and asks for this key.
+- `remote` is the name of a remote of the repository.
+  [The remote of a repository](commands.md#the-remote-of-a-repository) explains
+  which remote soto uses without this key.
 - `base` is the name of a branch on the remote, without the remote name.
   Without it, a new branch starts from the default branch of the remote. In a
   repository that [uses no remote](commands.md#the-remote-of-a-repository),
-  `base` is the name of a local branch, and its default is the branch that is checked out in the
-  source repository. `soto create` fails when it needs the base and the remote
-  no longer has that branch.
+  `base` is the name of a local branch, and its default is the branch that is
+  checked out in the source repository. `soto create` fails when it needs the
+  base and the remote no longer has that branch.
 - `members` must contain at least one id, and no id twice. The order of
   `members` is the order in which soto processes the repositories.
 - Every member must be the id of a registered repository project.
@@ -112,154 +113,6 @@ A command that needs an invalid project fails with exit code 1, and names the
 file and the rule. `soto project list` still runs and marks the project as
 `invalid`. `soto list` without `-p` skips invalid projects.
 
-## Setup script
-
-A repository project can have a setup script. The script is an executable file
-named exactly `setup`, with no extension, in the project directory. soto runs
-it after soto creates a new worktree of that project.
-
-The file has no extension because the script can be written in any language.
-The first line of the script names the interpreter:
-
-```sh
-#!/bin/sh
-[ -e .env ] || ln -s "$SOTO_SOURCE/.env" .env
-npm ci
-```
-
-soto runs the script with the new worktree as the working directory. The
-script gets the environment of soto, except `SOTO_CD_FILE`, which belongs to
-the shell function, and `PWD`, which soto sets to the worktree. soto adds
-these environment variables:
-
-| Variable         | Value                         |
-| ---------------- | ----------------------------- |
-| `SOTO_PROJECT`   | Id of the repository project  |
-| `SOTO_BRANCH`    | Branch of the workspace       |
-| `SOTO_SOURCE`    | Path of the source repository |
-| `SOTO_WORKTREE`  | Path of the new worktree      |
-| `SOTO_WORKSPACE` | Path of the workspace         |
-
-For a workspace of a repository project, `SOTO_WORKSPACE` equals
-`SOTO_WORKTREE`. For a workspace of a group project, `SOTO_WORKSPACE` is the
-directory that contains the member worktrees.
-
-More rules:
-
-- soto sends the output of the script to standard error, because standard
-  output of soto carries only the workspace path.
-- The script receives no input.
-- When soto receives an interrupt or a termination signal, it sends `SIGTERM`
-  to the running script and waits up to 5 seconds for it to end. After that
-  time soto kills the script.
-- If the file exists and is not executable, soto does not run it and reports
-  `setup-failed` for that repository.
-- `soto create` runs the script only in a worktree that it creates in the same
-  run. With `--setup`, it runs the script also in a worktree that exists, for
-  example after the script failed or changed. Write each step so that it also
-  works in a worktree that is already set up.
-- In a workspace of a group project, soto runs the script of each member, one
-  after another, in the order of `members`. The group project can also have
-  [its own script](#scripts-of-a-group-project).
-
-soto runs setup scripts only from the config directory. soto never runs a
-script that comes from a repository on its own, so pulling or cloning code
-cannot change what soto executes.
-
-`soto project setup` creates the script from a template with common steps, such
-as linking ignored files and installing dependencies, and opens it in an
-editor.
-
-## Teardown script
-
-A repository project can have a teardown script. It undoes what the setup
-script left outside the worktree, such as running containers, a server, or a
-database. The script is an executable file named exactly `teardown` in the
-project directory, next to `setup`.
-
-`soto remove` runs it in each worktree of that project before it deletes the
-worktree, so the script can still use the files in it. For example, this script
-deletes a database that the setup script created for the branch:
-
-```sh
-#!/bin/sh
-dropdb --if-exists "$SOTO_PROJECT-$SOTO_BRANCH"
-```
-
-The script gets the same environment and the same `SOTO_*` variables as the
-setup script. The rules about its output, its input, and an interrupt are the
-same too.
-
-More rules:
-
-- When the script fails or is not executable, soto keeps the worktree and its
-  branch, and reports `teardown-failed` for that repository. Run `soto remove`
-  again to repeat the script, or pass `--no-teardown` to remove the worktree
-  without it.
-- soto does not know whether the setup script ran. Write each step so that it
-  also works in a worktree that was never set up, or that is already partly
-  cleaned up.
-- Do not create files in the worktree. Git refuses to remove a worktree with
-  untracked files.
-- In a workspace of a group project, soto runs the script of each member, one
-  after another, in the opposite order of `members`. The group project can also
-  have [its own script](#scripts-of-a-group-project).
-- soto does not run the script when the user deletes the worktree without soto.
-
-soto runs teardown scripts only from the config directory, like setup scripts.
-
-`soto project teardown` creates the script from a template with common steps,
-such as stopping containers and deleting a database, and opens it in an editor.
-
-## Scripts of a group project
-
-A group project can have its own `setup` and `teardown` in its project
-directory. They are for steps that belong to no single member, such as starting
-one set of containers that every member uses. soto still runs the scripts of the
-members.
-
-Each script runs once for the whole workspace, with the workspace directory as
-the working directory. For example, this setup script makes the package in `api`
-a dependency of `web`:
-
-```sh
-#!/bin/sh
-cd web
-npm install --no-save ../api
-```
-
-The scripts follow the rules of the setup script and the teardown script of a
-repository project, with these differences:
-
-| Rule      | Setup                             | Teardown                           |
-| --------- | --------------------------------- | ---------------------------------- |
-| Order     | After the scripts of all members  | Before the scripts of all members  |
-| Runs when | `create` added a worktree         | `remove` found no failed check     |
-| Repeat    | `soto create --setup`             | `soto remove`                      |
-| Failure   | soto reports `setup-failed`       | soto keeps the whole workspace     |
-
-- The scripts get `SOTO_PROJECT`, which is the id of the group project,
-  `SOTO_BRANCH`, and `SOTO_WORKSPACE`. soto does not set `SOTO_SOURCE` and
-  `SOTO_WORKTREE`, because a group has several repositories.
-- soto does not run the setup script when it could not add the worktree of a
-  member, or when the setup script of a member failed in the same run.
-- soto does not know whether the setup script of a member failed in an earlier
-  run. When `create` then adds another member, the setup script of the group
-  runs although the first member is not ready.
-- The teardown script can run when some members are already gone, because an
-  earlier `soto remove` stopped before the end.
-
-Do not create files directly in the workspace directory. `soto remove` refuses
-to delete files that soto did not create, and `--force` also discards
-uncommitted changes. Use one of these places instead:
-
-- For a file that is the same in every workspace, use the
-  [linked files](#linked-files-of-a-group-project).
-- For a generated file, use a path inside a member that Git ignores.
-
-`soto project setup` and `soto project teardown` create these scripts from their
-own templates.
-
 ## Linked files of a group project
 
 A group project can have a directory named `files` in its project directory.
@@ -275,8 +128,12 @@ soto never replaces an existing file. If the destination exists and is not
 that link, soto leaves it unchanged and prints a warning.
 
 soto does not use a `files` directory in a repository project. A link inside a
-worktree would appear to Git as an untracked file. Use the setup script for
-that case.
+worktree would appear to Git as an untracked file. Use the
+[setup script](scripts.md#setup-script) for that case.
+
+Some search tools do not follow symbolic links when they search a directory. For
+example, ripgrep skips them by default. A linked `AGENTS.md` is readable by its
+path but can be absent from search results.
 
 ## Environment variables
 
@@ -289,4 +146,6 @@ that case.
 | `VISUAL`, `EDITOR`    | Editor of `soto config` and `soto project setup`, `teardown` |
 
 The shell function sets `SOTO_CD_FILE`. See
-[Commands](commands.md#soto-shell-init).
+[Commands](commands.md#soto-shell-init). soto sets
+[other variables](scripts.md#rules-for-every-script) for the setup and teardown
+scripts.

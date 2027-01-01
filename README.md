@@ -244,8 +244,10 @@ setting.
   does not do
 - [Commands](docs/commands.md): what each command checks and changes, step by
   step
-- [Configuration](docs/configuration.md): settings, scripts, and environment
-  variables
+- [Configuration](docs/configuration.md): settings, linked files, and
+  environment variables
+- [Setup and teardown scripts](docs/scripts.md): when they run, what they
+  receive, and what happens when they fail
 - [All documents](docs/README.md), including the architecture and the design
   decisions
 
@@ -256,7 +258,7 @@ mise install      # install the pinned tools, once
 mise run check    # lint, test, and build
 ```
 
-[Architecture](docs/architecture.md) describes the code, the tests, and how to
-publish a release.
+[Development](docs/development.md) describes the checks, the tests, and how to
+publish a release. [Architecture](docs/architecture.md) describes the code.
 
 "Soto" is the Spanish word for a small group of trees.
