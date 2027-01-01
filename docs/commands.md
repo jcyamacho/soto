@@ -463,6 +463,18 @@ receives an interrupt or a termination signal, it sends `SIGTERM` to the
 editor and waits up to 5 seconds for it to end. After that time soto kills the
 editor.
 
+## `soto config`
+
+Opens the config directory in the editor named by `$VISUAL` or `$EDITOR`. If the
+directory does not exist, soto first creates it. soto creates no file in it.
+
+The command does not read the settings files, so it also works when one of them
+is invalid.
+
+The editor must be able to open a directory, as Vim and Visual Studio Code can.
+The editor setting, its environment, and an interrupt follow the same rules as
+in [`soto project setup`](#soto-project-setup-and-soto-project-teardown).
+
 ## `soto shell init`
 
 ```text

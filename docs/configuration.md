@@ -38,6 +38,9 @@ project, and when `soto project setup` or `soto project teardown` creates a
 missing script. soto never changes or deletes an existing file. To change a
 project, edit its files. To unregister a project, delete its directory.
 
+`soto config` opens the directory in an editor, also when a settings file is
+invalid. If the directory does not exist, the command creates it empty.
+
 Because the directory contains only plain files, a user can keep it under
 version control.
 
@@ -277,13 +280,13 @@ that case.
 
 ## Environment variables
 
-| Variable              | Used for                                      |
-| --------------------- | --------------------------------------------- |
-| `SOTO_CONFIG_DIR`     | Location of the config directory              |
-| `XDG_CONFIG_HOME`     | Parent of the default config directory        |
-| `SOTO_WORKSPACE_ROOT` | Overrides `workspace_root` of `config.toml`   |
-| `SOTO_CD_FILE`        | File that receives the destination directory  |
-| `VISUAL`, `EDITOR`    | Editor of `soto project setup` and `teardown` |
+| Variable              | Used for                                                     |
+| --------------------- | ------------------------------------------------------------ |
+| `SOTO_CONFIG_DIR`     | Location of the config directory                             |
+| `XDG_CONFIG_HOME`     | Parent of the default config directory                       |
+| `SOTO_WORKSPACE_ROOT` | Overrides `workspace_root` of `config.toml`                  |
+| `SOTO_CD_FILE`        | File that receives the destination directory                 |
+| `VISUAL`, `EDITOR`    | Editor of `soto config` and `soto project setup`, `teardown` |
 
 The shell function sets `SOTO_CD_FILE`. See
 [Commands](commands.md#soto-shell-init).

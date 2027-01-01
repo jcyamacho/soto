@@ -52,6 +52,10 @@ says nothing about the directory.
   command that needs the project fails, and `soto project list` can still show
   the project.
 
+`config.CreateDir` finds the config directory without reading the settings files,
+and creates it when it is missing. `soto config` uses it, because that command
+must also work when `config.Open` fails.
+
 This package owns the layout of the config directory and the content of the
 settings files. It does not inspect the source repositories, and it does not
 know what the scripts of a project do.

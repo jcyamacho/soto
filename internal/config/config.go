@@ -49,6 +49,22 @@ func Open(getenv func(string) string, home string) (*Store, error) {
 	}, nil
 }
 
+// CreateDir creates the config directory when it does not exist, and returns its
+// path. It does not read the settings files, so it also works when one of them
+// is invalid.
+func CreateDir(getenv func(string) string, home string) (string, error) {
+	dir, err := configDir(getenv, home)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+
+	return dir, nil
+}
+
 func configDir(getenv func(string) string, home string) (string, error) {
 	dir, err := pathVariable(getenv, "SOTO_CONFIG_DIR", home)
 	if err != nil || dir != "" {

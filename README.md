@@ -193,6 +193,7 @@ that comes from a repository.
 | `soto project list`                  | Lists the projects                   |
 | `soto project setup`                 | Edits the setup script               |
 | `soto project teardown`              | Edits the teardown script            |
+| `soto config`                        | Opens the configuration directory    |
 | `soto shell init <zsh\|bash\|fish>`  | Prints the code for your shell       |
 
 soto uses the project of the current directory. To use another one, pass
@@ -215,8 +216,8 @@ cd "$(soto create fix-login)"
 
 ## Configuration
 
-soto works without configuration. To change something, edit the files in
-`~/.config/soto`:
+soto works without configuration. To change something, run `soto config`. It
+opens the directory `~/.config/soto` in your editor (`$VISUAL` or `$EDITOR`):
 
 ```text
 ~/.config/soto/

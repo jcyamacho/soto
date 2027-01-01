@@ -70,7 +70,7 @@ needs a decision record before any code:
 It belongs when the answer to every question is yes:
 
 - Is it about creating, preparing, finding, entering, inspecting, or removing
-  workspaces?
+  workspaces, or about the configuration that they use?
 - Does it do more than `soto exec` or one Git command can do?
 - Is its behavior clear for repository projects and for group projects?
 - Does it keep every principle?

@@ -138,6 +138,7 @@ func (a *app) rootCommand() *cobra.Command {
 		a.listCommand(),
 		a.execCommand(),
 		a.projectCommand(),
+		a.configCommand(),
 		a.shellCommand(),
 	)
 

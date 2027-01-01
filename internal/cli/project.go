@@ -272,10 +272,11 @@ func (a *app) editTeardown(ctx context.Context, opts projectTeardownOptions) err
 	return a.edit(ctx, p.TeardownScript())
 }
 
-func (a *app) edit(ctx context.Context, file string) error {
+// edit opens a file or a directory in the editor of the user.
+func (a *app) edit(ctx context.Context, path string) error {
 	editor := cmp.Or(a.env.getenv("VISUAL"), a.env.getenv("EDITOR"))
 	if editor == "" {
-		return fmt.Errorf("set $VISUAL or $EDITOR to edit %s", file)
+		return fmt.Errorf("set $VISUAL or $EDITOR to edit %s", path)
 	}
 
 	runner := a.runner(a.env.Stdout)
@@ -285,7 +286,7 @@ func (a *app) edit(ctx context.Context, file string) error {
 	// "code --wait". With exec, the editor replaces the shell and gets the
 	// signal that ends it. With env, the setting can start with a variable.
 	command := "exec env " + editor + ` "$1"`
-	if err := runner.Run(ctx, a.env.Dir, nil, "sh", "-c", command, "sh", file); err != nil {
+	if err := runner.Run(ctx, a.env.Dir, nil, "sh", "-c", command, "sh", path); err != nil {
 		return fmt.Errorf("editor %q: %w", editor, err)
 	}
 
