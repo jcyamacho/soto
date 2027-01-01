@@ -41,7 +41,12 @@ type RemovePlan struct {
 	project  config.Project
 	opts     RemoveOptions
 	removals []removal
+	// outdated are the repositories whose merged branches soto may not know.
+	outdated []outdatedRepo
 }
+
+// Empty reports whether the plan removes no workspace.
+func (p *RemovePlan) Empty() bool { return len(p.removals) == 0 }
 
 type removal struct {
 	ws Workspace
@@ -76,6 +81,59 @@ func (m Manager) PlanRemove(ctx context.Context, p config.Project, branches []st
 		item, err := m.checkRemoval(ctx, ws, cwd, opts.Force)
 		if err != nil {
 			errs = append(errs, &CheckError{Subject: branch, Err: err})
+
+			continue
+		}
+
+		plan.removals = append(plan.removals, item)
+	}
+
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+
+	return plan, nil
+}
+
+// PlanRemoveMerged runs the check step of remove for every merged workspace of
+// the project, after it fetched the base branches. Like PlanRemove, it removes
+// nothing. The error joins a CheckError for each repository that soto cannot
+// fetch, or for each workspace with a failed check or of which soto cannot tell
+// whether it is merged.
+func (m Manager) PlanRemoveMerged(ctx context.Context, p config.Project, cwd string, opts RemoveOptions) (*RemovePlan, error) {
+	workspaces, err := m.List(ctx, []config.Project{p})
+	if err != nil {
+		return nil, err
+	}
+
+	plan := &RemovePlan{manager: m, project: p, opts: opts}
+	if len(workspaces) == 0 {
+		return plan, nil
+	}
+
+	plan.outdated, err = m.fetchBases(ctx, p.Repos)
+	if err != nil {
+		return nil, err
+	}
+
+	var errs []error
+
+	for _, status := range m.Statuses(ctx, workspaces) {
+		ws := status.Workspace
+
+		if status.Err != nil {
+			errs = append(errs, &CheckError{Subject: ws.Branch, Err: status.Err})
+
+			continue
+		}
+
+		if status.State != StateMerged {
+			continue
+		}
+
+		item, err := m.checkRemoval(ctx, ws, cwd, opts.Force)
+		if err != nil {
+			errs = append(errs, &CheckError{Subject: ws.Branch, Err: err})
 
 			continue
 		}
@@ -255,6 +313,9 @@ func inspectGroupDir(ws Workspace) (groupDirContent, error) {
 
 // RemoveReporter receives what RemovePlan.Execute did, as soon as it is done.
 type RemoveReporter interface {
+	// Outdated reports that soto may not know every merged branch of one
+	// repository, because it could not reach the remote.
+	Outdated(repoID string, reason error)
 	// Removed reports the worktree of one repository.
 	Removed(result RemoveResult)
 	// TeardownFailed reports the teardown script of one repository, whose
@@ -283,6 +344,10 @@ type RemoveResult struct {
 // continues after a failure, and running remove again completes the removal. The
 // error joins every failure that it reported.
 func (p *RemovePlan) Execute(ctx context.Context, runner Runner, reporter RemoveReporter) error {
+	for _, repo := range p.outdated {
+		reporter.Outdated(repo.id, repo.reason)
+	}
+
 	var failures []error
 
 	for _, item := range p.removals {
@@ -499,26 +564,13 @@ func (s source) applyPolicy(ctx context.Context, branch string, policy BranchPol
 }
 
 func (s source) branchFacts(ctx context.Context, branch string, policy BranchPolicy) (branchFacts, error) {
-	name, err := s.remoteName(ctx)
-	if _, ok := errors.AsType[*AmbiguousRemoteError](err); ok {
-		return branchFacts{baseUnknown: true}, nil
-	}
+	base, err := s.recordedBase(ctx)
 	if err != nil {
 		return branchFacts{}, err
 	}
 
-	remote, err := s.recordedRemote(ctx, name)
-	if err != nil {
-		return branchFacts{}, err
-	}
-
-	base, err := s.baseBranch(ctx, remote)
-	if err != nil {
-		return branchFacts{}, err
-	}
-
-	facts := branchFacts{base: base, baseUnknown: base.name == "" && remote.inUse()}
-	if policy != DeleteMergedBranches {
+	facts := branchFacts{base: base.baseBranch, baseUnknown: base.unknown}
+	if policy != DeleteMergedBranches || facts.baseUnknown {
 		return facts, nil
 	}
 
@@ -531,36 +583,21 @@ func (s source) branchFacts(ctx context.Context, branch string, policy BranchPol
 }
 
 // branchIsMerged reports whether deleting the local branch loses no change:
-// its tip is reachable from the base or from its upstream, or merging it into
-// the base would add nothing.
-func (s source) branchIsMerged(ctx context.Context, base baseBranch, branch string) (bool, error) {
-	tip := git.LocalRef(branch)
-
+// its tip is reachable from its upstream, or the base has all of its work.
+func (s source) branchIsMerged(ctx context.Context, base recordedBase, branch string) (bool, error) {
 	upstream, err := s.repo.Upstream(ctx, branch)
 	if err != nil {
 		return false, err
 	}
 
 	if upstream != "" {
-		pushed, err := s.repo.IsAncestor(ctx, tip, upstream)
+		pushed, err := s.repo.IsAncestor(ctx, git.LocalRef(branch), upstream)
 		if err != nil || pushed {
 			return pushed, err
 		}
 	}
 
-	if base.name == "" {
-		return false, nil
-	}
+	work, err := s.compareWithBase(ctx, base, branch)
 
-	baseExists, err := s.repo.RefExists(ctx, base.ref())
-	if err != nil || !baseExists {
-		return false, err
-	}
-
-	merged, err := s.repo.IsAncestor(ctx, tip, base.ref())
-	if err != nil || merged {
-		return merged, err
-	}
-
-	return s.repo.MergeAddsNothing(ctx, base.ref(), tip)
+	return err == nil && work != workUnmerged, err
 }

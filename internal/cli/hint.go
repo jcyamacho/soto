@@ -21,7 +21,7 @@ func withHint(err error) string {
 }
 
 // hint returns the advice that fits an error in every command. The functions
-// suggestCreate and suggestProject add the advice that fits only some commands.
+// whose names start with suggest add the advice that fits only some commands.
 func hint(err error) string {
 	if forced, ok := errors.AsType[*workspace.ForceError](err); ok {
 		return forceHint(forced.Reason)
@@ -90,6 +90,16 @@ func suggestCreate(err error) error {
 	}
 
 	return fmt.Errorf("%w; create it with: %s", err, createLine(missing.ProjectID, missing.Branch))
+}
+
+// suggestByName adds how to use --force to the failed checks of remove --merged,
+// which does not accept that option.
+func suggestByName(err error) error {
+	if _, ok := errors.AsType[*workspace.ForceError](err); !ok {
+		return err
+	}
+
+	return errors.Join(err, errors.New("--merged does not accept --force; to use it, remove the workspace by its branch name"))
 }
 
 // suggestProject adds the option -p to the error of a directory outside every

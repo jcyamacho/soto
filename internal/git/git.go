@@ -574,6 +574,30 @@ func (r Repo) IsAncestor(ctx context.Context, commit, tip string) (bool, error) 
 	return answer(err)
 }
 
+// IsFirstParentAncestor reports whether commit is on the chain of first parents
+// that starts at tip. A branch that only moves by new commits and by merges into
+// it once pointed to every commit on that chain.
+func (r Repo) IsFirstParentAncestor(ctx context.Context, commit, tip string) (bool, error) {
+	// The walk along the chain stops at the first commit that is reachable from
+	// commit. That is commit itself only when it is on the chain.
+	steps, err := r.read(ctx, "rev-list", "--first-parent", "--count", tip, "^"+commit)
+	if err != nil {
+		return false, err
+	}
+
+	stop, err := r.ResolveCommit(ctx, tip+"~"+steps)
+	if err != nil {
+		return false, err
+	}
+
+	resolved, err := r.ResolveCommit(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+
+	return stop != "" && stop == resolved, nil
+}
+
 // Upstream returns the full ref name of the upstream of a local branch. It is
 // empty when the branch has no upstream or the upstream is gone.
 func (r Repo) Upstream(ctx context.Context, branch string) (string, error) {

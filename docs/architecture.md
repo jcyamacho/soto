@@ -88,7 +88,9 @@ need:
   projects. They run at the same time for several items, because each item needs
   its own git processes.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
-- `PlanRemove` and `RemovePlan.Execute` implement `soto remove`.
+- `PlanRemove`, `PlanRemoveMerged`, and `RemovePlan.Execute` implement
+  `soto remove`. `PlanRemoveMerged` chooses the workspaces that `Statuses`
+  reports as merged.
 - `Target` and `Workspace.Exec` implement `soto exec`.
 - `Branches` lists the branches that the completions offer.
 
@@ -101,8 +103,10 @@ directory. Each type runs both setup and teardown scripts, so both get the same
 environment.
 
 The type `source` is a source repository together with the rules that choose
-its remote and its base branch. `create` starts a new branch from that base, and
-`remove` never deletes it, so both commands must use the same rule.
+its remote and its base branch. `create` starts a new branch from that base,
+`list` compares branches with it, and `remove` never deletes it, so these
+commands must use the same rule. `compareWithBase` is the only function that
+decides whether the work of a branch is in the base branch.
 
 This package does not know the command line and formats no report:
 
@@ -164,6 +168,9 @@ already gone. The exception is a setup script that failed: `create` runs it
 again only with `--setup`. A teardown script that failed runs again, because
 `remove` keeps its worktree, or the whole workspace for a group project.
 
+The check of `remove --merged` also fetches the base branches. It still removes
+nothing.
+
 The check of `create` contacts the remote, so `PlanCreate` runs the check of
 each member in its own goroutine and collects the results in member order.
 
@@ -204,6 +211,9 @@ soto runs these git commands:
   `git -c status.showUntrackedFiles=normal worktree remove [--force] <dir>`
 - Test whether a branch is reachable:
   `git merge-base --is-ancestor <branch> <target>`
+- Test whether the base branch once pointed to the tip of a branch:
+  `git rev-list --first-parent --count <base> ^<branch>`, then
+  `git rev-parse <base>~<count>`
 - Test whether two branches have a commit in common:
   `git merge-base <base> <branch>`
 - Test whether a merge adds a change:
@@ -231,10 +241,10 @@ These details prevent errors that are easy to make:
 - **The default branch of the remote.** The local record is the ref
   `refs/remotes/<remote>/HEAD`, which can be missing or out of date. soto uses
   it only with `--no-fetch`, when the remote gives no answer or reports no
-  default branch, and in `remove`, which never contacts the remote. `create` updates the record when
-  the remote reports another default branch, so that `remove` can protect the
-  base branch. Git does not always create the record, for example after
-  `git remote add` and `git push`.
+  default branch, and in `list` and `remove`. `create` and `remove --merged`
+  update the record when the remote reports another default branch, so that
+  `remove` can protect the base branch. Git does not always create the record,
+  for example after `git remote add` and `git push`.
 - **A remote that gives no answer.** A host behind a firewall or a VPN can
   leave `git ls-remote` waiting for minutes. soto stops it after 30 seconds,
   which leaves time to unlock an SSH key. A program that git started, such as
@@ -274,6 +284,13 @@ These details prevent errors that are easy to make:
   prints the tree that a merge would produce. If that tree equals the tree of
   `<base>`, the merge would add nothing, so the branch can be deleted. This
   command is the reason for the Git 2.38 requirement.
+- **A new branch and a merged branch.** The tip of both is reachable from the
+  base branch. Only the tip of a new branch is on the chain of first parents of
+  the base branch, because a merge commit has the merged branch as its second
+  parent. soto counts the commits of that chain that are not reachable from the
+  branch, and goes back that many steps from the base. It arrives at the tip of
+  the branch only when the tip is on the chain. A branch that was merged by
+  fast-forward is on the chain too, so Git cannot tell it from a new one.
 - **soto decides, Git deletes.** soto deletes a branch with `git branch -D`
   only after its own test passed. The `-d` option of Git cannot be used
   because it does not recognize a branch that was merged by squash.

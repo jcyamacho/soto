@@ -66,6 +66,8 @@ func workspaceStateText(state workspace.State) string {
 	switch state {
 	case workspace.StateClean:
 		return "clean"
+	case workspace.StateMerged:
+		return "merged"
 	case workspace.StateDirty:
 		return "dirty"
 	case workspace.StateIncomplete:

@@ -105,6 +105,18 @@ If the workspace has uncommitted changes, soto stops and removes nothing. If the
 branch has changes that are not merged or pushed, soto removes the directory and
 keeps the branch.
 
+To remove all the workspaces of a project whose work is already in the base
+branch, run:
+
+```sh
+soto remove --merged
+```
+
+soto recognizes merge commits, squashes, and rebases, but not a fast-forward
+merge. `soto list` shows these workspaces as `merged`, as far as your last fetch
+knows. Like every removal, this also deletes files that Git ignores, such as a
+local database.
+
 ## Work on several repositories together
 
 Sometimes one change needs the same branch in several repositories, for example
@@ -188,6 +200,7 @@ that comes from a repository.
 | `soto list`                          | Lists the workspaces of all projects |
 | `soto exec [<branch>] -- <command>`  | Runs a command in a workspace        |
 | `soto remove <branch>...`            | Removes workspaces                   |
+| `soto remove --merged`               | Removes all merged workspaces        |
 | `soto project add [<path>]`          | Registers a repository               |
 | `soto project add --id … --member …` | Registers a group of repositories    |
 | `soto project list`                  | Lists the projects                   |

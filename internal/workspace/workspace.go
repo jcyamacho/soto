@@ -291,8 +291,11 @@ func workspaceBranch(members []Member, name string) string {
 type State int
 
 const (
-	// StateClean is a workspace without changes.
+	// StateClean is a workspace without uncommitted changes that is not merged.
 	StateClean State = iota + 1
+	// StateMerged is a workspace without uncommitted changes whose work is in
+	// the base branch of every repository, as far as Git knows locally.
+	StateMerged
 	// StateDirty is a workspace with uncommitted changes or untracked files.
 	StateDirty
 	// StateIncomplete is a workspace without a worktree of every repository on
@@ -306,22 +309,24 @@ const (
 type Status struct {
 	Workspace Workspace
 	State     State
-	// Err is the reason of StateUnreadable, or nil.
+	// Err is the reason of StateUnreadable, or the reason why soto cannot tell
+	// whether a workspace with StateClean is merged. Otherwise it is nil.
 	Err error
 }
 
 // Statuses reads the condition of every workspace, in the order of workspaces.
 func (m Manager) Statuses(ctx context.Context, workspaces []Workspace) []Status {
+	bases := m.recordedBases(ctx, workspaces)
+
 	return mapParallel(workspaces, func(ws Workspace) Status {
-		state, err := m.state(ctx, ws)
+		state, err := m.state(ctx, ws, bases)
 
 		return Status{Workspace: ws, State: state, Err: err}
 	})
 }
 
-// state reads the condition of a workspace. The error is the reason of
-// StateUnreadable.
-func (m Manager) state(ctx context.Context, ws Workspace) (State, error) {
+// state reads the condition of a workspace. The error is the one of Status.Err.
+func (m Manager) state(ctx context.Context, ws Workspace, bases map[string]baseResult) (State, error) {
 	for _, member := range ws.Members {
 		if member.Worktree != WorktreePresent || !member.on(ws.Branch) {
 			return StateIncomplete, nil
@@ -337,6 +342,15 @@ func (m Manager) state(ctx context.Context, ws Workspace) (State, error) {
 		if dirty {
 			return StateDirty, nil
 		}
+	}
+
+	merged, err := m.isMerged(ctx, ws, bases)
+	if err != nil {
+		return StateClean, fmt.Errorf("cannot tell whether the workspace %s is merged: %w", ws.Dir, err)
+	}
+
+	if merged {
+		return StateMerged, nil
 	}
 
 	return StateClean, nil

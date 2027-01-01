@@ -2,15 +2,18 @@ package cli
 
 import (
 	"context"
+	"errors"
 
 	"github.com/spf13/cobra"
 
+	"github.com/jcyamacho/soto/internal/config"
 	"github.com/jcyamacho/soto/internal/workspace"
 )
 
 type removeOptions struct {
 	project        string
 	branches       []string
+	merged         bool
 	force          bool
 	keepBranches   bool
 	deleteBranches bool
@@ -28,21 +31,45 @@ func (o removeOptions) branchPolicy() workspace.BranchPolicy {
 	return workspace.DeleteMergedBranches
 }
 
+// branchesUnless requires at least one branch, or none when the option --merged
+// is given. merged is the value of that option.
+func branchesUnless(merged *bool) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, branches []string) error {
+		if !*merged {
+			return cobra.MinimumNArgs(1)(cmd, branches)
+		}
+
+		if len(branches) > 0 {
+			return errors.New("--merged selects the workspaces itself, so it accepts no branch")
+		}
+
+		return nil
+	}
+}
+
 func (a *app) removeCommand() *cobra.Command {
 	var opts removeOptions
 
 	cmd := &cobra.Command{
-		Use:   "remove [-p <project>] [--force] [--no-teardown] [--keep-branches | --delete-branches] <branch>...",
+		Use:   "remove [-p <project>] [--no-teardown] [--keep-branches | --delete-branches] (--merged | [--force] <branch>...)",
 		Short: "Remove the workspaces of branches",
 		Long: "Removes one or more workspaces of one project. Before it removes a worktree,\n" +
 			"soto runs the teardown script of its repository, and keeps the worktree when\n" +
 			"the script fails. For a group project, soto first runs the teardown script of\n" +
 			"the group, and keeps the whole workspace when that script fails. After it\n" +
 			"removes a worktree, soto deletes the local branch only when no change would be\n" +
-			"lost.",
-		Args:                  checkArgs(cobra.MinimumNArgs(1)),
+			"lost.\n\n" +
+			"With --merged, soto fetches the base branches and removes every workspace of\n" +
+			"the project that has no uncommitted changes and whose work is merged.",
+		Args:                  checkArgs(branchesUnless(&opts.merged)),
 		DisableFlagsInUseLine: true,
-		ValidArgsFunction:     a.completeBranches(&opts.project, a.branchesWithWorkspace),
+		ValidArgsFunction: a.completeBranches(&opts.project, func(ctx context.Context, p config.Project) ([]string, error) {
+			if opts.merged {
+				return nil, nil
+			}
+
+			return a.branchesWithWorkspace(ctx, p)
+		}),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.branches = args
 
@@ -51,11 +78,13 @@ func (a *app) removeCommand() *cobra.Command {
 	}
 
 	a.projectFlag(cmd, &opts.project)
+	cmd.Flags().BoolVar(&opts.merged, "merged", false, "remove every merged workspace of the project")
 	cmd.Flags().BoolVar(&opts.force, "force", false, "discard changes, untracked files, and files that soto did not create")
 	cmd.Flags().BoolVar(&opts.noTeardown, "no-teardown", false, "do not run teardown scripts")
 	cmd.Flags().BoolVar(&opts.keepBranches, "keep-branches", false, "keep every branch")
 	cmd.Flags().BoolVar(&opts.deleteBranches, "delete-branches", false, "delete every branch, also with commits that exist nowhere else")
 	cmd.MarkFlagsMutuallyExclusive("keep-branches", "delete-branches")
+	cmd.MarkFlagsMutuallyExclusive("merged", "force")
 
 	return cmd
 }
@@ -66,11 +95,7 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 		return err
 	}
 
-	plan, err := a.workspaces.PlanRemove(ctx, p, opts.branches, a.env.Dir, workspace.RemoveOptions{
-		Force:        opts.force,
-		Branches:     opts.branchPolicy(),
-		SkipTeardown: opts.noTeardown,
-	})
+	plan, err := a.planRemove(ctx, p, opts)
 	if err != nil {
 		return err
 	}
@@ -83,5 +108,25 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 		return reportedError{err}
 	}
 
+	if plan.Empty() {
+		logf(a.env.Stderr, "project %q has no merged workspace", p.ID)
+	}
+
 	return nil
+}
+
+func (a *app) planRemove(ctx context.Context, p config.Project, opts removeOptions) (*workspace.RemovePlan, error) {
+	removal := workspace.RemoveOptions{
+		Force:        opts.force,
+		Branches:     opts.branchPolicy(),
+		SkipTeardown: opts.noTeardown,
+	}
+
+	if !opts.merged {
+		return a.workspaces.PlanRemove(ctx, p, opts.branches, a.env.Dir, removal)
+	}
+
+	plan, err := a.workspaces.PlanRemoveMerged(ctx, p, a.env.Dir, removal)
+
+	return plan, suggestByName(err)
 }

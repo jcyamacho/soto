@@ -163,6 +163,49 @@ func (s source) baseBranch(ctx context.Context, remote remoteState) (baseBranch,
 	return chooseBase(s.Base, remote, current), nil
 }
 
+// recordedBase is the base branch according to what Git has locally. It has no
+// name in a repository that uses no remote and has a detached HEAD.
+type recordedBase struct {
+	baseBranch
+	// unknown is true when the repository uses a remote and nothing names its
+	// default branch. Any branch can then be the base branch.
+	unknown bool
+	// commit is the tip of the base branch. It is empty when the base branch has
+	// no name or does not exist.
+	commit string
+}
+
+func (s source) recordedBase(ctx context.Context) (recordedBase, error) {
+	name, err := s.remoteName(ctx)
+	if _, ok := errors.AsType[*AmbiguousRemoteError](err); ok {
+		return recordedBase{unknown: true}, nil
+	}
+	if err != nil {
+		return recordedBase{}, err
+	}
+
+	remote, err := s.recordedRemote(ctx, name)
+	if err != nil {
+		return recordedBase{}, err
+	}
+
+	base, err := s.baseBranch(ctx, remote)
+	if err != nil {
+		return recordedBase{}, err
+	}
+
+	if base.name == "" {
+		return recordedBase{unknown: remote.inUse()}, nil
+	}
+
+	commit, err := s.repo.ResolveCommit(ctx, base.ref())
+	if err != nil {
+		return recordedBase{}, err
+	}
+
+	return recordedBase{baseBranch: base, commit: commit}, nil
+}
+
 // Branches returns the names of the local branches and of the branches that Git
 // knows on the remote, for every repository of the project. They are sorted and
 // have no duplicates.

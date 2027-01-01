@@ -60,11 +60,11 @@ workspace root, so the tests run in parallel. The test process points
 `GIT_CONFIG_GLOBAL` to its own file, so the Git configuration of the user does
 not affect the results.
 
-The tests in `internal/workspace` cover the functions that only decide, with
-one table of cases for each function: what `create` does in a repository, which
-base branch it uses, what it fetches, and when `remove` keeps a worktree or a
-branch. A new case of such a rule belongs there. The tests in `internal/cli`
-then show that the commands read the facts correctly.
+The tests in `internal/workspace` cover the functions that only decide, with one
+table of cases for each function: what `create` does in a repository, which base
+branch it uses, what it fetches, when a workspace is merged, and when `remove`
+keeps a worktree or a branch. A new case of such a rule belongs there. The tests
+in `internal/cli` then show that the commands read the facts correctly.
 
 The tests in `internal/config` cover the rules of the settings files.
 

@@ -54,7 +54,7 @@ func (s source) inspectRemote(ctx context.Context, branch string, opts CreateOpt
 		return remoteAnswer{}, err
 	}
 
-	answer.unreachable = fmt.Errorf("cannot reach remote %q: %w", name, contactErr)
+	answer.unreachable = unreachableError(name, contactErr)
 
 	return answer, nil
 }
@@ -90,8 +90,8 @@ func (s source) recordedOrNone(ctx context.Context, branch string) remoteAnswer 
 	return answer
 }
 
-// fetch fetches the branches that create needs. info is the answer of the
-// remote.
+// fetch fetches the base branch, and the branch of a workspace when branch is not
+// empty. info is the answer of the remote.
 func (s source) fetch(ctx context.Context, name string, info git.RemoteInfo, branch, baseOption string) (remoteAnswer, error) {
 	if info.DefaultBranch == "" {
 		hasBranches, err := s.repo.RemoteHasBranches(ctx, name)
@@ -163,7 +163,7 @@ func (s source) updateDefaultBranch(ctx context.Context, name, reported string) 
 		return recorded, err
 	}
 
-	// remove does not contact the remote, so it needs this record to know the
+	// The commands that do not contact the remote need this record to know the
 	// base branch. A project with the key base does not need it.
 	if s.Base != "" || reported == recorded {
 		return reported, nil
