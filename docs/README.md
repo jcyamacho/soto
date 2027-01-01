@@ -23,6 +23,6 @@ These documents describe how soto works and how its code is organized. The
 - [Architecture](architecture.md) describes the packages, the Git commands
   that soto runs, and the rules for errors and checks.
 - [Development](development.md) describes the checks, the tests, the
-  dependencies, and the release process.
+  dependencies, the website, and the release process.
 - [Decisions](decisions/README.md) records each design decision with its
   context, the options that were considered, and the reason for the choice.

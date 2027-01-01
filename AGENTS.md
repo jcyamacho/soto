@@ -32,7 +32,7 @@ Read the document that owns your change, and follow it:
   they apply:
   - "How soto uses Git" for a Git operation
   - "Command line" for an error message or an exit code
-- **A new module, a test, a linter rule, or the release process:**
+- **A new module, a test, a linter rule, the website, or the release process:**
   `docs/development.md`.
 
 ## Rules
@@ -51,6 +51,9 @@ Install the pinned tools once with `mise install`. After a code change,
 `mise run check` must pass before you report the change as complete. If mise
 cannot run, run the commands of its three tasks, which "Checks" in
 `docs/development.md` lists, and say so.
+
+After a change to `README.md`, `docs/`, or `site/`, `mise run site:check` must
+also pass.
 
 The tests do not execute the shell functions in `internal/cli/shell`, and they
 do not draw the picker of `soto switch` on a terminal. After a change to

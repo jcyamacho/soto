@@ -123,3 +123,6 @@ $RECYCLE.BIN/
 
 /soto
 dist/
+node_modules/
+/site/.vitepress/.temp/
+/site/.vitepress/cache/

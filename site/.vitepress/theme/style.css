@@ -1,0 +1,99 @@
+/* Only the Latin subset: the documentation is in English. */
+@font-face {
+  font-family: 'Recursive';
+  font-display: swap;
+  font-weight: 300 1000;
+  src: url('@fontsource-variable/recursive/files/recursive-latin-mono-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Recursive Casual';
+  font-display: swap;
+  font-weight: 300 1000;
+  src: url('@fontsource-variable/recursive/files/recursive-latin-casl-normal.woff2') format('woff2');
+}
+
+:root {
+  --font-display: 'Recursive Casual', 'Recursive', system-ui, sans-serif;
+  --vp-font-family-base: 'Recursive', system-ui, sans-serif;
+  --vp-font-family-mono: 'Recursive', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --vp-c-brand-1: #1f6547;
+  --vp-c-brand-2: #2b7a58;
+  --vp-c-brand-3: #1d4a37;
+  --vp-c-brand-soft: rgb(43 122 88 / 0.14);
+
+  --vp-c-bg: #fbfdfa;
+  --vp-c-bg-alt: #f0f5ef;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f0f5ef;
+  --vp-c-text-1: #15271e;
+  --vp-c-text-2: #4a6155;
+  --vp-c-text-3: #6b8074;
+  --vp-c-divider: #d9e4d9;
+  --vp-c-gutter: #d9e4d9;
+  --vp-c-border: #bccdbf;
+  --vp-code-block-bg: #edf3ec;
+  --vp-code-color: #1b5a3f;
+}
+
+.dark {
+  --vp-c-brand-1: #8fd3ae;
+  --vp-c-brand-2: #6fbd94;
+  --vp-c-brand-3: #2b7a58;
+  --vp-c-brand-soft: rgb(111 189 148 / 0.16);
+
+  --vp-c-bg: #10201a;
+  --vp-c-bg-alt: #0c1914;
+  --vp-c-bg-elv: #182c24;
+  --vp-c-bg-soft: #182c24;
+  --vp-c-text-1: #ebf1e6;
+  --vp-c-text-2: #a9bcae;
+  --vp-c-text-3: #7d9385;
+  --vp-c-divider: #264034;
+  --vp-c-gutter: #0a1410;
+  --vp-c-border: #3a5748;
+  --vp-code-block-bg: #0b1712;
+  --vp-code-color: #a9e0c1;
+}
+
+code,
+kbd,
+pre,
+samp,
+.vp-doc [class*='language-'] {
+  font-variation-settings: 'MONO' 1;
+}
+
+.vp-doc :is(h1, h2, h3, h4) code {
+  font-size: 0.94em;
+}
+.vp-doc h1,
+.VPNavBarTitle .title {
+  font-family: var(--font-display);
+}
+.vp-doc h1 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* On the home page, the navigation bar is part of the green hero. */
+.home-page .VPNavBar {
+  --vp-nav-bg-color: #1d4a37;
+  --vp-c-text-1: #fffbe8;
+  --vp-c-text-2: #d5dfcd;
+  --vp-c-text-3: #b9c9b8;
+  --vp-c-brand-1: #ffffff;
+  --vp-c-bg-alt: #17382a;
+  --vp-c-divider: #3c6752;
+  --vp-c-gutter: transparent;
+  --vp-input-switch-bg-color: #17382a;
+  --vp-input-border-color: #3c6752;
+  color-scheme: dark;
+  background-color: var(--vp-nav-bg-color);
+  color: var(--vp-c-text-1);
+}
+
+.home-page .VPLocalNav {
+  display: none;
+}

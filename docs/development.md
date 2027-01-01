@@ -1,11 +1,12 @@
 # Development
 
-This document explains how to check, test, and release soto.
+This document explains how to check, test, and release soto, and how to change
+its website.
 [Architecture](architecture.md) describes how the code is organized.
 
 ## Checks
 
-`mise.toml` pins the versions of Go, golangci-lint, and svu, and defines the
+`mise.toml` pins the versions of Go, golangci-lint, svu, and Bun, and defines the
 tasks:
 
 ```sh
@@ -49,7 +50,8 @@ linters for these rules:
 The GitHub Actions workflow `.github/workflows/check.yml` runs
 `mise run check` for every pull request to `main` and every push to `main`. It
 runs on Linux and on macOS, because soto supports both and its path handling
-differs between them.
+differs between them. The workflow also runs `mise run site:check` for the
+[website](#website), on Linux only.
 
 ## Tests
 
@@ -88,6 +90,58 @@ on a real terminal has no automated test.
 
 `.golangci.yml` lists the packages that each package of soto can import. A new
 module therefore needs an entry there and in this table.
+
+## Website
+
+The directory `site` contains the website, which
+[VitePress](https://vitepress.dev) generates from the Markdown files of the
+repository.
+([0022](decisions/0022-publish-the-documentation-as-a-website-from-this-repository-with-vitepress.md))
+
+```sh
+mise run site:dev      # serve it locally, and reload it on each change
+mise run site:fmt      # format its code
+mise run site:check    # check the format and the types, and build it
+```
+
+Run `mise run site:check` after a change to `README.md`, `docs/`, or `site/`.
+`mise run check` does not check the website.
+
+- **Pages.** `README.md` is the guide, and each file in `docs/` is a page.
+  `site/.vitepress/pages.ts` maps the files to their pages. Add a new document
+  to the sidebar in `site/.vitepress/config.ts`. The sidebar lists new decision
+  records on its own.
+- **Links.** Write a link between documents as a relative path, so that it works
+  on GitHub. The build changes it to the address of the page, or to GitHub when
+  the file has no page. A link to a file that does not exist stops the build. The
+  build does not check the part after `#`.
+- **Home page.** `site/.vitepress/theme` contains the home page and the colors.
+  The demo shows recorded output from `demo.ts`. Update that file when a command
+  that it shows changes its output.
+- **Language models.** The build also writes `llms.txt`, an index of the
+  documentation, and the Markdown of each page next to its HTML.
+- **Format and types.** `bun fmt` formats the files in `site`, with the options in
+  `site/bunfig.toml`. `bun check` checks the types, also in the templates of the
+  Vue components. TypeScript cannot read these components, so the package
+  `@vue/content-mapper` translates them. `bun check` starts that package only
+  with the option `--runExternalCode`.
+- **Dependencies.** VitePress 1 depends on Vite 5, which has known
+  vulnerabilities in its development server. `site/package.json` therefore
+  replaces it with Vite 6.
+
+The workflow `.github/workflows/site.yml` publishes the website to GitHub Pages
+for every pushed `v*` tag, so that it describes the released version. To publish
+a correction before the next release, run the workflow by hand on `main`. The
+website then also describes the changes on `main` that are not released.
+
+The repository needs these settings on GitHub:
+
+- **Pages:** the source is "GitHub Actions". The workflow reads the address of
+  the website from these settings, so a custom domain needs no change in the
+  code.
+- **Environments:** the environment `github-pages` allows deployments from
+  `main` and from tags that match `v*`. By default, it allows only the default
+  branch.
 
 ## Releases
 

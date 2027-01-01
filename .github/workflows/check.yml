@@ -31,3 +31,18 @@ jobs:
 
       - name: Run checks
         run: mise run check
+
+  site:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: bun
+
+      - name: Check the website
+        run: mise run site:check
