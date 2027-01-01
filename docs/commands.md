@@ -221,7 +221,9 @@ soto changes nothing in this step. The command fails with code 1, and removes
 nothing, in these cases:
 
 - A workspace does not exist.
-- The current directory is inside a workspace.
+- The current directory is inside a workspace, and soto runs without
+  [shell integration](#soto-shell-init). The error names a directory to change
+  to and the project to pass.
 - Git cannot read a repository of a workspace.
 - Git cannot read a worktree of a workspace, so soto does not know what would be
   lost.
@@ -297,6 +299,22 @@ files since the check, for example files that the teardown script created. The
 directory of a group workspace also stays when it has new files, but soto has
 already removed its worktrees. soto then no longer finds the workspace, so the
 user must delete the directory.
+
+#### From inside the workspace
+
+With [shell integration](#soto-shell-init), `remove` can delete the workspace
+that contains the current directory. The shell then changes to another
+directory:
+
+- From a worktree, to the source repository of that worktree
+- From another place in a group workspace, to the workspace root
+
+The shell changes directory only when its current directory no longer exists,
+also when the command failed for another repository. Otherwise the shell stays
+where it is.
+
+soto does not know whether another shell or program uses the workspace.
+([0021](decisions/0021-let-remove-delete-the-current-workspace-when-the-shell-can-leave-it.md))
 
 ### Branches
 
@@ -561,14 +579,16 @@ soto shell init fish | source     # fish
 The code defines two things:
 
 - A function named `soto` that runs the program and then changes directory
-  when `create` or `switch` succeeds. A program cannot change the directory of
-  the shell that started it, so this function is required for that behavior.
+  when `create` or `switch` succeeds, or when `remove` deletes the current
+  directory. A program cannot change the directory of the shell that started it,
+  so this function is required for that behavior.
 - Completions.
 
 The function passes the path of a temporary file in the environment variable
-`SOTO_CD_FILE`. When `create` or `switch` succeeds, the program writes the
-destination directory to that file. The function changes to that directory,
-deletes the file, and returns the exit code of the program.
+`SOTO_CD_FILE`. When `create` or `switch` succeeds, or when `remove` deletes the
+current directory, the program writes the destination directory to that file. The
+function changes to that directory, deletes the file, and returns the exit code
+of the program.
 
 Completions offer:
 
@@ -578,6 +598,7 @@ Completions offer:
 - For `switch`, `remove`, and `exec`: the branches of the project that have a
   workspace
 
-Without shell integration, every command still works. `create` and `switch`
+Without shell integration, every command still works, but `remove` refuses to
+delete the workspace that contains the current directory. `create` and `switch`
 print the destination path, so a script or an agent can run
 `cd "$(soto create fix-login)"`.

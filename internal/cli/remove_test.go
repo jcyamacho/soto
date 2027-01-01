@@ -133,8 +133,81 @@ func TestRemoveChecksEveryWorkspaceBeforeItRemoves(t *testing.T) {
 	wantEqual(t, exists(w.workspace("api", "x")), true)
 
 	res = w.fails(1, w.workspace("api", "x"), "remove", "--force", "x")
-	wantContains(t, res.stderr, "the current directory is inside the workspace")
+	wantContains(t, res.stderr, "the current directory is inside the workspace "+w.workspace("api", "x")+
+		"; run: cd "+api+", and then the same command with -p api")
 	wantEqual(t, exists(w.workspace("api", "x")), true)
+}
+
+func TestRemoveLeavesCurrentWorkspaceWithShellIntegration(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "x")
+	cdFile := filepath.Join(t.TempDir(), "cd")
+	w.env["SOTO_CD_FILE"] = cdFile
+	current := w.workspace("api", "x", "docs")
+	writeFile(t, filepath.Join(current, "untracked.txt"), "work\n", 0o644)
+
+	res := w.fails(1, current, "remove", "x")
+	wantContains(t, res.stderr, "uncommitted changes or untracked files")
+	wantEqual(t, exists(current), true)
+	wantEqual(t, exists(cdFile), false)
+
+	res = w.ok(current, "remove", "--force", "x")
+	wantEqual(t, res.stdout, "")
+	wantEqual(t, exists(w.workspace("api", "x")), false)
+	wantEqual(t, readFile(t, cdFile), api+"\n")
+}
+
+func TestRemoveLeavesCurrentGroupWorkspaceWithShellIntegration(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group(api, web)
+
+	for _, test := range []struct{ branch, current, want string }{
+		{branch: "in-group", current: w.workspace("checkout", "in-group"), want: w.root},
+		{branch: "in-member", current: w.workspace("checkout", "in-member", "web"), want: web},
+	} {
+		w.ok(w.home, "create", "-p", "checkout", test.branch)
+		cdFile := filepath.Join(t.TempDir(), "cd")
+		w.env["SOTO_CD_FILE"] = cdFile
+
+		w.ok(test.current, "remove", test.branch)
+
+		wantEqual(t, exists(w.workspace("checkout", test.branch)), false)
+		wantEqual(t, readFile(t, cdFile), test.want+"\n")
+		delete(w.env, "SOTO_CD_FILE")
+	}
+}
+
+func TestRemoveLeavesOnlyDeletedDirectoryAfterFailure(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.group(api, web)
+	w.ok(w.home, "create", "-p", "checkout", "x")
+	w.ok(w.home, "create", "-p", "checkout", "y")
+	w.script("api", "teardown", "exit 3")
+	cdFile := filepath.Join(t.TempDir(), "cd")
+	w.env["SOTO_CD_FILE"] = cdFile
+
+	w.fails(1, w.workspace("checkout", "x", "api"), "remove", "x")
+	wantEqual(t, exists(w.workspace("checkout", "x", "api")), true)
+	wantEqual(t, exists(cdFile), false)
+
+	w.fails(1, w.workspace("checkout", "y", "web"), "remove", "y")
+	wantEqual(t, exists(w.workspace("checkout", "y", "web")), false)
+	wantEqual(t, readFile(t, cdFile), web+"\n")
+}
+
+func TestRemoveDoesNotChangeDirectoryFromOutside(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	w.ok(api, "create", "x")
+	cdFile := filepath.Join(t.TempDir(), "cd")
+	w.env["SOTO_CD_FILE"] = cdFile
+
+	w.ok(api, "remove", "x")
+
+	wantEqual(t, exists(cdFile), false)
 }
 
 func TestRemoveReportsRepositoryThatGitCannotReadWithOtherFailedChecks(t *testing.T) {

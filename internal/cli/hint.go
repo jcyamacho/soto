@@ -27,6 +27,10 @@ func hint(err error) string {
 		return forceHint(forced.Reason)
 	}
 
+	if current, ok := errors.AsType[*workspace.CurrentDirError](err); ok {
+		return fmt.Sprintf("run: cd %s, and then the same command with -p %s", quote(current.ExitDir), current.ProjectID)
+	}
+
 	if deleted, ok := errors.AsType[*workspace.DeletedDirError](err); ok {
 		return fmt.Sprintf("run: git -C %s worktree prune", quote(deleted.RepoPath))
 	}

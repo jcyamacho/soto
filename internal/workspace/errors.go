@@ -111,6 +111,21 @@ type BaseError struct {
 
 func (e *BaseError) Error() string { return e.Reason }
 
+// CurrentDirError reports that remove would delete the current directory, and
+// that the caller did not set RemoveOptions.CanLeave.
+type CurrentDirError struct {
+	ProjectID string
+	// Dir is the directory of the workspace.
+	Dir string
+	// ExitDir is a directory outside the workspace. It does not always select
+	// the project of the workspace.
+	ExitDir string
+}
+
+func (e *CurrentDirError) Error() string {
+	return "the current directory is inside the workspace " + e.Dir
+}
+
 // ForceReason says why remove needs RemoveOptions.Force.
 type ForceReason int
 

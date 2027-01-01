@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -59,6 +61,9 @@ func (a *app) removeCommand() *cobra.Command {
 			"the group, and keeps the whole workspace when that script fails. After it\n" +
 			"removes a worktree, soto deletes the local branch only when no change would be\n" +
 			"lost.\n\n" +
+			"With shell integration, soto also removes the workspace that contains the\n" +
+			"current directory, and then changes to the source repository or to the\n" +
+			"workspace root.\n\n" +
 			"With --merged, soto fetches the base branches and removes every workspace of\n" +
 			"the project that has no uncommitted changes and whose work is merged.",
 		Args:                  checkArgs(branchesUnless(&opts.merged)),
@@ -104,8 +109,16 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 	// scripts. Standard output stays empty.
 	runner := a.runner(a.env.Stderr)
 
-	if err := plan.Execute(ctx, runner, newReport(a.env.Stderr, p)); err != nil {
-		return reportedError{err}
+	failed := plan.Execute(ctx, runner, newReport(a.env.Stderr, p))
+
+	// A failure in one repository can still delete the worktree that contains the
+	// current directory.
+	if err := a.leave(plan.ExitDir()); err != nil {
+		return err
+	}
+
+	if failed != nil {
+		return reportedError{failed}
 	}
 
 	if plan.Empty() {
@@ -115,11 +128,26 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 	return nil
 }
 
+// leave makes the shell change to dir when the current directory no longer
+// exists. It does nothing when dir is empty.
+func (a *app) leave(dir string) error {
+	if dir == "" {
+		return nil
+	}
+
+	if _, err := os.Stat(a.env.Dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	return a.changeDir(dir)
+}
+
 func (a *app) planRemove(ctx context.Context, p config.Project, opts removeOptions) (*workspace.RemovePlan, error) {
 	removal := workspace.RemoveOptions{
 		Force:        opts.force,
 		Branches:     opts.branchPolicy(),
 		SkipTeardown: opts.noTeardown,
+		CanLeave:     a.hasShellIntegration(),
 	}
 
 	if !opts.merged {

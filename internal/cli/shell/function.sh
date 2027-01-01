@@ -13,7 +13,8 @@ soto() {
   SOTO_CD_FILE="$soto_cd_file" command soto "$@"
   soto_status=$?
 
-  # The program writes the file only when create or switch succeeds.
+  # The program writes the file when create or switch succeeds, and when remove
+  # deletes the current directory, also if the command then fails.
   if [ -s "$soto_cd_file" ]; then
     soto_dest="$(command cat "$soto_cd_file")"
     builtin cd -- "$soto_dest" || soto_status=$?

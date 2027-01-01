@@ -33,6 +33,10 @@ type RemoveOptions struct {
 	Branches BranchPolicy
 	// SkipTeardown removes the worktrees without running the teardown scripts.
 	SkipTeardown bool
+	// CanLeave allows the removal of the workspace that contains the current
+	// directory. The caller must then change to RemovePlan.ExitDir when the
+	// current directory is gone.
+	CanLeave bool
 }
 
 // RemovePlan is the result of a check step that found no problem.
@@ -48,18 +52,34 @@ type RemovePlan struct {
 // Empty reports whether the plan removes no workspace.
 func (p *RemovePlan) Empty() bool { return len(p.removals) == 0 }
 
+// ExitDir returns a directory that the plan does not remove, for a caller whose
+// current directory is inside a workspace of the plan. It is empty when the
+// current directory is outside all of them.
+func (p *RemovePlan) ExitDir() string {
+	for _, item := range p.removals {
+		if item.exitDir != "" {
+			return item.exitDir
+		}
+	}
+
+	return ""
+}
+
 type removal struct {
 	ws Workspace
+	// exitDir is where to go from the current directory. It is empty when the
+	// current directory is outside the workspace.
+	exitDir string
 	// links are the links that soto created in the directory of a group
 	// workspace.
 	links []string
 }
 
 // PlanRemove runs the check step of remove for the workspace of every branch.
-// cwd is the current directory, which must not be inside a workspace that
-// remove deletes. PlanRemove changes nothing. The error joins a NotFoundError for
-// each branch without a workspace and a CheckError for each workspace with a
-// failed check.
+// cwd is the current directory. Without RemoveOptions.CanLeave, it must not be
+// inside a workspace that remove deletes. PlanRemove changes nothing. The error
+// joins a NotFoundError for each branch without a workspace and a CheckError for
+// each workspace with a failed check.
 func (m Manager) PlanRemove(ctx context.Context, p config.Project, branches []string, cwd string, opts RemoveOptions) (*RemovePlan, error) {
 	plan := &RemovePlan{manager: m, project: p, opts: opts}
 
@@ -78,7 +98,7 @@ func (m Manager) PlanRemove(ctx context.Context, p config.Project, branches []st
 			continue
 		}
 
-		item, err := m.checkRemoval(ctx, ws, cwd, opts.Force)
+		item, err := m.checkRemoval(ctx, ws, cwd, opts)
 		if err != nil {
 			errs = append(errs, &CheckError{Subject: branch, Err: err})
 
@@ -131,7 +151,7 @@ func (m Manager) PlanRemoveMerged(ctx context.Context, p config.Project, cwd str
 			continue
 		}
 
-		item, err := m.checkRemoval(ctx, ws, cwd, opts.Force)
+		item, err := m.checkRemoval(ctx, ws, cwd, opts)
 		if err != nil {
 			errs = append(errs, &CheckError{Subject: ws.Branch, Err: err})
 
@@ -161,17 +181,18 @@ func uniqueBranches(branches []string) []string {
 
 // checkRemoval runs the checks of one workspace. The error joins every failed
 // check.
-func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, force bool) (removal, error) {
+func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, opts RemoveOptions) (removal, error) {
 	var errs []error
 
-	if contains(ws.Dir, cwd) {
-		errs = append(errs, fmt.Errorf("the current directory is inside the workspace %s", ws.Dir))
+	exit := exitDir(ws, cwd)
+	if exit != "" && !opts.CanLeave {
+		errs = append(errs, &CurrentDirError{ProjectID: ws.Project.ID, Dir: ws.Dir, ExitDir: exit})
 	}
 
 	for _, member := range ws.Members {
 		// With force, soto removes a worktree whatever it contains, also when Git
 		// cannot read it.
-		if force || member.Worktree == WorktreeAbsent {
+		if opts.Force || member.Worktree == WorktreeAbsent {
 			continue
 		}
 
@@ -193,7 +214,7 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, for
 			errs = append(errs, err)
 		}
 
-		if len(content.foreign) > 0 && !force {
+		if len(content.foreign) > 0 && !opts.Force {
 			errs = append(errs, &ForceError{Reason: ForceForeignFiles, Dir: ws.Dir, Files: content.foreign})
 		}
 
@@ -204,7 +225,24 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, for
 		return removal{}, err
 	}
 
-	return removal{ws: ws, links: links}, nil
+	return removal{ws: ws, exitDir: exit, links: links}, nil
+}
+
+// exitDir returns the directory to change to from cwd before ws is gone: the
+// source repository of the worktree that contains cwd, or else the workspace
+// root. It is empty when cwd is outside ws.
+func exitDir(ws Workspace, cwd string) string {
+	if !contains(ws.Dir, cwd) {
+		return ""
+	}
+
+	for _, member := range ws.Members {
+		if member.Worktree != WorktreeAbsent && contains(member.Dir, cwd) {
+			return member.Repo.Path
+		}
+	}
+
+	return ws.Project.WorkspaceRoot
 }
 
 // worktreeContent is what would be lost with the worktree of a member. It is

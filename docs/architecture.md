@@ -168,6 +168,11 @@ already gone. The exception is a setup script that failed: `create` runs it
 again only with `--setup`. A teardown script that failed runs again, because
 `remove` keeps its worktree, or the whole workspace for a group project.
 
+`RemovePlan.ExitDir` names a directory that the plan does not remove, for a
+caller inside one of its workspaces. `cli` sends the shell there after
+`Execute`, when the current directory no longer exists. Without shell
+integration, the check phase fails instead.
+
 The check of `remove --merged` also fetches the base branches. It still removes
 nothing.
 

@@ -215,6 +215,25 @@ func TestRemoveMergedRemovesNothingWhenOneCheckFails(t *testing.T) {
 	wantEqual(t, exists(w.workspace("checkout", "y", "api")), true)
 }
 
+func TestRemoveMergedLeavesCurrentWorkspaceWithShellIntegration(t *testing.T) {
+	w := newWorld(t)
+	remote := w.remote("api")
+	api := w.clone(remote, "code/api")
+
+	for _, branch := range []string{"x", "y"} {
+		w.ok(api, "create", branch)
+		w.mergeOnRemote(remote, w.workspace("api", branch), branch)
+	}
+
+	cdFile := filepath.Join(t.TempDir(), "cd")
+	w.env["SOTO_CD_FILE"] = cdFile
+
+	w.ok(w.workspace("api", "x"), "remove", "--merged")
+
+	wantEqual(t, exists(w.workspaces("api")), false)
+	wantEqual(t, readFile(t, cdFile), api+"\n")
+}
+
 func TestRemoveMergedFailsWhenItCannotReadWorkspace(t *testing.T) {
 	w := newWorld(t)
 	remote := w.remote("api")

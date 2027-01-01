@@ -241,18 +241,28 @@ func (a *app) runner(stdout io.Writer) workspace.Runner {
 }
 
 // arrive reports the directory that the shell changes to: on standard output
-// for other programs, and in the file that the shell function reads.
+// for other programs, and to the shell function.
 func (a *app) arrive(dir string) error {
 	if _, err := fmt.Fprintln(a.env.Stdout, dir); err != nil {
 		return err
 	}
 
-	file := a.env.getenv("SOTO_CD_FILE")
-	if file == "" {
+	return a.changeDir(dir)
+}
+
+// hasShellIntegration reports whether the shell function started soto.
+func (a *app) hasShellIntegration() bool {
+	return a.env.getenv("SOTO_CD_FILE") != ""
+}
+
+// changeDir writes dir to the file that the shell function reads. It does
+// nothing without shell integration.
+func (a *app) changeDir(dir string) error {
+	if !a.hasShellIntegration() {
 		return nil
 	}
 
-	return os.WriteFile(file, []byte(dir+"\n"), 0o600)
+	return os.WriteFile(a.env.getenv("SOTO_CD_FILE"), []byte(dir+"\n"), 0o600)
 }
 
 // logf writes one message to standard error. It ignores the write error,

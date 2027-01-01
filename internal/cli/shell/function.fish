@@ -16,7 +16,8 @@ function soto
     SOTO_CD_FILE=$cd_file command soto $argv
     set -l soto_status $status
 
-    # The program writes the file only when create or switch succeeds.
+    # The program writes the file when create or switch succeeds, and when remove
+    # deletes the current directory, also if the command then fails.
     if test -s $cd_file
         builtin cd -- (command cat $cd_file)
         or set soto_status $status

@@ -36,7 +36,8 @@ func (a *app) shellInitCommand() *cobra.Command {
 		Use:   "init <zsh|bash|fish>",
 		Short: "Print the shell function and the completions",
 		Long: "Prints shell code that defines a function named soto and completions.\n" +
-			"The function changes directory when create or switch succeeds.\n\n" +
+			"The function changes directory when create or switch succeeds, and when\n" +
+			"remove deletes the current directory.\n\n" +
 			"Load it from the startup file of the shell:\n\n" +
 			"  eval \"$(soto shell init zsh)\"     # zsh, after compinit\n" +
 			"  eval \"$(soto shell init bash)\"    # bash\n" +

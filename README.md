@@ -94,13 +94,15 @@ $ soto switch fix-login
 `dirty` means that the workspace has uncommitted changes. `soto switch` without
 a branch lets you choose from a list.
 
-**4. Remove the workspace when you finish.** Leave its directory first.
+**4. Remove the workspace when you finish.**
 
 ```console
-$ cd ~/code/api
 $ soto remove fix-login
 api  removed  fix-login, branch deleted
 ```
+
+If you are inside the workspace, your shell then changes to the source
+repository, here `~/code/api`.
 
 If the workspace has uncommitted changes, soto stops and removes nothing. If the
 branch has changes that are not merged or pushed, soto removes the directory and
@@ -227,6 +229,8 @@ changes directory itself:
 ```sh
 cd "$(soto create fix-login)"
 ```
+
+The script must also leave a workspace before it runs `soto remove` for it.
 
 ## Configuration
 
