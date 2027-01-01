@@ -25,7 +25,7 @@ func TestRemoveRefusesChangesAndForceDiscardsThem(t *testing.T) {
 
 	// The directory of the project goes with its last workspace, and the
 	// workspace root stays.
-	wantEqual(t, exists(w.workspace("api")), false)
+	wantEqual(t, exists(w.workspaces("api")), false)
 	wantEqual(t, exists(w.root), true)
 }
 
@@ -186,7 +186,7 @@ func TestRemoveGroupWorkspace(t *testing.T) {
 	res = w.ok(w.home, "remove", "-p", "checkout", "x")
 	wantContains(t, res.stderr, "api  removed  x, branch deleted")
 	wantContains(t, res.stderr, "web  removed  x, branch deleted")
-	wantEqual(t, exists(w.workspace("checkout")), false)
+	wantEqual(t, exists(w.workspaces("checkout")), false)
 	wantEqual(t, exists(filepath.Join(w.config, "projects", "checkout", "files", "AGENTS.md")), true)
 }
 

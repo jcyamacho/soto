@@ -43,16 +43,20 @@ The **workspace root** is the directory that contains all workspace
 directories. The default is `~/soto`. A project can set its own root.
 
 ```text
-<workspace-root>/<project>/<branch>             repository project
-<workspace-root>/<project>/<branch>/<member>    group project
+<workspace-root>/<project>/<project>-<branch>             repository project
+<workspace-root>/<project>/<project>-<branch>/<member>    group project
 ```
 
 `<member>` is the project id of the member.
 
 In the directory name, soto replaces each `/` of the branch name with `-`. For
 example, the branch `feature/login` of project `api` is at
-`~/soto/api/feature-login`. Any person or tool can compute the path of a
+`~/soto/api/api-feature-login`. Any person or tool can compute the path of a
 workspace from the project id and the branch name.
+
+The name contains the project id because many tools, such as Docker Compose,
+identify a project only by the name of its directory.
+([0020](decisions/0020-name-the-workspace-directory-after-the-project-and-the-branch.md))
 
 soto keeps no database. It finds workspaces by reading these directories and
 by asking Git which branch each worktree is on.
@@ -68,9 +72,9 @@ Two branches of one project can map to the same directory name, for example
   then read the branch of the worktree from Git. If Git reports another
   branch, the command treats the workspace as not found.
 - `soto list` shows a workspace only when the name of its directory matches the
-  branch that Git reports for at least one of its worktrees. The workspace of a
-  repository project is therefore absent from the list after the user moves its
-  worktree to another branch with `git switch`.
+  project and the branch that Git reports for at least one of its worktrees. The
+  workspace of a repository project is therefore absent from the list after the
+  user moves its worktree to another branch with `git switch`.
 
 ### Worktrees created by other tools
 

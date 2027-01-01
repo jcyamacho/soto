@@ -129,7 +129,7 @@ func TestCreateFailedCheckCreatesNothing(t *testing.T) {
 
 	wantEqual(t, res.stdout, "")
 	wantContains(t, res.stderr, `web: branch "busy" is checked out in`)
-	wantEqual(t, exists(w.workspace("checkout")), false)
+	wantEqual(t, exists(w.workspaces("checkout")), false)
 	wantEqual(t, hasBranch(api, "busy"), false)
 }
 
@@ -361,7 +361,7 @@ func TestCreateRefusesInvalidProjectPath(t *testing.T) {
 		res := w.fails(1, w.home, "create", "-p", "broken", "x")
 
 		wantContains(t, res.stderr, reason)
-		wantEqual(t, exists(w.workspace("broken")), false)
+		wantEqual(t, exists(w.workspaces("broken")), false)
 	}
 }
 

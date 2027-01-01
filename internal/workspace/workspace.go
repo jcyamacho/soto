@@ -68,15 +68,16 @@ func (m Member) on(branch string) bool {
 	return m.Worktree != WorktreeAbsent && m.Branch == branch
 }
 
-// dirName is the directory name of a branch inside the workspaces of a
-// project.
-func dirName(branch string) string {
-	return strings.ReplaceAll(branch, "/", "-")
+// dirName is the name of the workspace directory of a branch of a project. It
+// contains the project id because many tools identify a directory only by its
+// name.
+func dirName(p config.Project, branch string) string {
+	return p.ID + "-" + strings.ReplaceAll(branch, "/", "-")
 }
 
 // workspaceDir is the workspace directory of a branch of a project.
 func workspaceDir(p config.Project, branch string) string {
-	return filepath.Join(p.WorkspacesDir(), dirName(branch))
+	return filepath.Join(p.WorkspacesDir(), dirName(p, branch))
 }
 
 // memberDir is the directory of the worktree of repo in the workspace directory
@@ -262,7 +263,7 @@ func (s *scanner) workspaces(ctx context.Context, p config.Project) ([]Workspace
 			return nil, err
 		}
 
-		branch := workspaceBranch(members, entry.Name())
+		branch := workspaceBranch(p, members, entry.Name())
 		if branch == "" {
 			continue
 		}
@@ -277,9 +278,9 @@ func (s *scanner) workspaces(ctx context.Context, p config.Project) ([]Workspace
 // an empty string when the directory is not a workspace. Find computes the
 // directory from the branch, so only a worktree on a branch with that directory
 // name makes a workspace.
-func workspaceBranch(members []Member, name string) string {
+func workspaceBranch(p config.Project, members []Member, name string) string {
 	for _, member := range members {
-		if member.Branch != "" && dirName(member.Branch) == name {
+		if member.Branch != "" && dirName(p, member.Branch) == name {
 			return member.Branch
 		}
 	}

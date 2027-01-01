@@ -32,3 +32,4 @@ Each design decision has one record, in the MADR 4.0.0 format.
 17. [Prepare a group workspace with scripts of the group project](0017-prepare-a-group-workspace-with-scripts-of-the-group-project.md)
 18. [Open the config directory in the editor with `soto config`](0018-open-the-config-directory-in-the-editor-with-soto-config.md)
 19. [Find merged workspaces from Git and remove them together](0019-find-merged-workspaces-from-git-and-remove-them-together.md)
+20. [Name the workspace directory after the project and the branch](0020-name-the-workspace-directory-after-the-project-and-the-branch.md)

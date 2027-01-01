@@ -291,9 +291,18 @@ func breakWorktree(t *testing.T, dir string) {
 	writeFile(t, index, "broken", 0o644)
 }
 
+// workspaces returns the path of the directory that holds the workspaces of a
+// project.
+func (w *world) workspaces(project string) string {
+	return filepath.Join(w.root, project)
+}
+
 // workspace returns the path of a workspace directory or of a file in it.
-func (w *world) workspace(elem ...string) string {
-	return filepath.Join(append([]string{w.root}, elem...)...)
+// The branch has "-" in place of "/".
+func (w *world) workspace(project, branch string, elem ...string) string {
+	dir := filepath.Join(w.workspaces(project), project+"-"+branch)
+
+	return filepath.Join(append([]string{dir}, elem...)...)
 }
 
 func git(t *testing.T, dir string, args ...string) string {

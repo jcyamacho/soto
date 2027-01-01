@@ -9,10 +9,10 @@ $ cd ~/code/api
 $ soto create fix-login
 registered project "api" at ~/code/api
 api  created  fix-login from origin/main
-/home/me/soto/api/fix-login
+/home/me/soto/api/api-fix-login
 ```
 
-`~/soto/api/fix-login` now contains the code of `api` on the new branch
+`~/soto/api/api-fix-login` now contains the code of `api` on the new branch
 `fix-login`. The original directory, `~/code/api`, stays as it was.
 
 This helps when:
@@ -28,7 +28,8 @@ checked out. soto creates worktrees too, and does the work around them:
 
 - **Starts from the latest code.** soto fetches the base branch before it
   creates a new branch. Without a connection, it uses what you have locally.
-- **Puts every branch in a predictable place,** such as `~/soto/api/fix-login`.
+- **Puts every branch in a predictable place,** such as
+  `~/soto/api/api-fix-login`.
 - **Prepares the directory.** Your setup script can install dependencies or
   link your `.env` file.
 - **Removes without losing work.** soto refuses to remove uncommitted changes,
@@ -71,8 +72,8 @@ cd ~/code/api
 soto create fix-login
 ```
 
-You are now in `~/soto/api/fix-login`. If the branch already exists, locally or
-on the remote, soto uses it. Otherwise soto creates it.
+You are now in `~/soto/api/api-fix-login`. If the branch already exists, locally
+or on the remote, soto uses it. Otherwise soto creates it.
 
 The first time, soto also registers the repository as a project, with the name
 of its directory. You do not have to configure anything.
@@ -85,8 +86,8 @@ of its directory. You do not have to configure anything.
 $ soto create new-search
 $ soto list
 PROJECT  BRANCH      STATE  PATH
-api      fix-login   dirty  /home/me/soto/api/fix-login
-api      new-search  clean  /home/me/soto/api/new-search
+api      fix-login   dirty  /home/me/soto/api/api-fix-login
+api      new-search  clean  /home/me/soto/api/api-new-search
 $ soto switch fix-login
 ```
 
@@ -139,7 +140,7 @@ soto create -p checkout promo-codes
 ```
 
 ```text
-~/soto/checkout/promo-codes/
+~/soto/checkout/checkout-promo-codes/
   api/    the repository api, on the branch promo-codes
   web/    the repository web, on the branch promo-codes
 ```

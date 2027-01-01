@@ -45,8 +45,8 @@ func TestSwitchPicker(t *testing.T) {
 
 	res = w.ok(w.home, "switch")
 	wantEqual(t, len(shown), 4)
-	wantContains(t, shown[0], "~/soto/api/x")
-	wantContains(t, shown[1], "~/soto/checkout/y")
+	wantContains(t, shown[0], "~/soto/api/api-x")
+	wantContains(t, shown[1], "~/soto/checkout/checkout-y")
 	wantContains(t, shown[2], "~/code/api")
 	wantContains(t, shown[3], "~/code/web")
 	wantEqual(t, res.stdout, w.workspace("checkout", "y")+"\n")

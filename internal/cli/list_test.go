@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,10 @@ func TestListShowsStateOfWorkspaces(t *testing.T) {
 	w.ok(w.home, "create", "-p", "checkout", "partial")
 	writeFile(t, w.workspace("api", "feature-dirty", "new.txt"), "work\n", 0o644)
 	git(t, web, "worktree", "remove", w.workspace("checkout", "partial", "web"))
+
+	// A worktree whose directory has only the name of the branch is not a
+	// workspace.
+	git(t, api, "worktree", "add", "--quiet", "-b", "other", filepath.Join(w.workspaces("api"), "other"))
 
 	// A directory that is not a worktree is not a workspace.
 	writeFile(t, w.workspace("api", "notes", "todo.txt"), "todo\n", 0o644)

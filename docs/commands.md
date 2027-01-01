@@ -174,7 +174,7 @@ Otherwise soto prints no path and does not change directory.
 $ soto create -p checkout promo-codes
 api  created  promo-codes from origin/main
 web  tracked  promo-codes from origin/promo-codes
-/home/me/soto/checkout/promo-codes
+/home/me/soto/checkout/checkout-promo-codes
 ```
 
 ## `soto switch`
