@@ -13,13 +13,13 @@ import (
 
 // The templates document the variables that worktreeScript and groupScript set.
 var (
-	//go:embed setup.sh
+	//go:embed templates/setup.sh
 	setupTemplate []byte
-	//go:embed teardown.sh
+	//go:embed templates/teardown.sh
 	teardownTemplate []byte
-	//go:embed group_setup.sh
+	//go:embed templates/group_setup.sh
 	groupSetupTemplate []byte
-	//go:embed group_teardown.sh
+	//go:embed templates/group_teardown.sh
 	groupTeardownTemplate []byte
 )
 
