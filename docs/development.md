@@ -21,6 +21,10 @@ mise run check    # lint, test, and build
 | `build` | `go build ./...`      | That every package compiles                |
 | `check` | The three tasks above | Everything that a change must pass         |
 
+`mise run vuln` looks for known vulnerabilities in the code that soto uses, with
+`govulncheck`. It is not part of `mise run check`, because it needs the network
+and can fail without a change in this repository.
+
 `.golangci.yml` configures the linter. Besides the default linters, it enables
 linters for these rules:
 
@@ -50,8 +54,8 @@ linters for these rules:
 The GitHub Actions workflow `.github/workflows/check.yml` runs
 `mise run check` for every pull request to `main` and every push to `main`. It
 runs on Linux and on macOS, because soto supports both and its path handling
-differs between them. The workflow also runs `mise run site:check` for the
-[website](#website), on Linux only.
+differs between them. The workflow also runs `mise run vuln` and, for the
+[website](#website), `mise run site:check`, both on Linux only.
 
 ## Tests
 

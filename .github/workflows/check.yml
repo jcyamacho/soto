@@ -32,6 +32,21 @@ jobs:
       - name: Run checks
         run: mise run check
 
+  vuln:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: go
+
+      - name: Look for known vulnerabilities
+        run: mise run vuln
+
   site:
     runs-on: ubuntu-latest
 

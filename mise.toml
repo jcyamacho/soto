@@ -16,6 +16,10 @@ run = "golangci-lint run"
 description = "Compile all packages"
 run = "go build ./..."
 
+[tasks.vuln]
+description = "Look for known vulnerabilities in the code that soto uses"
+run = "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+
 [tasks.check]
 description = "Run all checks"
 depends = ["lint", "test", "build"]
