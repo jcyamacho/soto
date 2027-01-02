@@ -75,7 +75,8 @@ npm ci
 
 **When it runs.** soto runs the script only in a worktree that it creates in
 the same run. With `--setup`, soto runs it also in a worktree that exists, for
-example after the script failed or changed. `--no-setup` skips it. Write each
+example after the script failed or changed, or when another tool created the
+worktree. `--no-setup` skips it. Write each
 step so that it also works in a worktree that is already set up.
 
 **Order.** In a workspace of a group project, soto runs the script of each

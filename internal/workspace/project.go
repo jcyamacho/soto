@@ -195,10 +195,20 @@ func (m Manager) mainWorktree(ctx context.Context, dir string) (string, error) {
 // that it starts with the home directory as the user knows it. The path can
 // then be stored with "~".
 func underHome(home, path string) string {
-	rel, err := filepath.Rel(canonical(home), canonical(path))
-	if err != nil || !filepath.IsLocal(rel) {
-		return path
+	if known, ok := rebase(home, path); ok {
+		return known
 	}
 
-	return filepath.Join(home, rel)
+	return path
+}
+
+// rebase rewrites path so that it starts with dir, without resolving symbolic
+// links in dir. The boolean is false when path is not inside dir.
+func rebase(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(canonical(dir), canonical(path))
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+
+	return filepath.Join(dir, rel), true
 }

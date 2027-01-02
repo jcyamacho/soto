@@ -31,12 +31,7 @@ type RemovePlan struct {
 	project  config.Project
 	opts     RemoveOptions
 	removals []removal
-	// outdated are the repositories whose merged branches soto may not know.
-	outdated []outdatedRepo
 }
-
-// Empty reports whether the plan removes no workspace.
-func (p *RemovePlan) Empty() bool { return len(p.removals) == 0 }
 
 // ExitDir returns a directory that the plan does not remove, for a caller whose
 // current directory is inside a workspace of the plan. It is empty when the
@@ -101,59 +96,6 @@ func (m Manager) PlanRemove(ctx context.Context, p config.Project, branches []st
 	return plan, nil
 }
 
-// PlanRemoveMerged runs the check step of remove for every merged workspace of
-// the project, after it fetched the base branches. Like PlanRemove, it removes
-// nothing. The error joins a CheckError for each repository that soto cannot
-// fetch, or for each workspace with a failed check or of which soto cannot tell
-// whether it is merged.
-func (m Manager) PlanRemoveMerged(ctx context.Context, p config.Project, cwd string, opts RemoveOptions) (*RemovePlan, error) {
-	workspaces, err := m.List(ctx, []config.Project{p})
-	if err != nil {
-		return nil, err
-	}
-
-	plan := &RemovePlan{manager: m, project: p, opts: opts}
-	if len(workspaces) == 0 {
-		return plan, nil
-	}
-
-	plan.outdated, err = m.fetchBases(ctx, p.Repos)
-	if err != nil {
-		return nil, err
-	}
-
-	var errs []error
-
-	for _, status := range m.Statuses(ctx, workspaces) {
-		ws := status.Workspace
-
-		if status.Err != nil {
-			errs = append(errs, &CheckError{Subject: ws.Branch, Err: status.Err})
-
-			continue
-		}
-
-		if status.State != StateMerged {
-			continue
-		}
-
-		item, err := m.checkRemoval(ctx, ws, cwd, opts)
-		if err != nil {
-			errs = append(errs, err)
-
-			continue
-		}
-
-		plan.removals = append(plan.removals, item)
-	}
-
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
-	}
-
-	return plan, nil
-}
-
 func uniqueBranches(branches []string) []string {
 	var unique []string
 	for _, branch := range branches {
@@ -175,10 +117,22 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, opt
 		errs = append(errs, &CurrentDirError{ProjectID: ws.Project.ID, Dir: ws.Dir, ExitDir: exit})
 	}
 
+	if err := m.checkNested(ctx, ws); err != nil {
+		errs = append(errs, err)
+	}
+
 	for _, member := range ws.Members {
-		// With force, soto removes a worktree whatever it contains, also when Git
-		// cannot read it.
-		if opts.Force || member.Worktree == WorktreeAbsent {
+		if member.Worktree == WorktreeAbsent {
+			continue
+		}
+
+		if member.Locked {
+			errs = append(errs, &LockedError{Dir: member.Dir, RepoPath: member.Repo.Path, Reason: member.LockReason})
+		}
+
+		// With force, soto removes the worktree whatever it contains, also when
+		// Git cannot read it.
+		if opts.Force {
 			continue
 		}
 
@@ -212,6 +166,31 @@ func (m Manager) checkRemoval(ctx context.Context, ws Workspace, cwd string, opt
 	}
 
 	return removal{ws: ws, exitDir: exit, links: links}, nil
+}
+
+// checkNested returns a NestedWorktreeError when the directory of ws contains
+// worktrees of its repositories that do not belong to it.
+func (m Manager) checkNested(ctx context.Context, ws Workspace) error {
+	var nested []string
+
+	for _, member := range ws.Members {
+		worktrees, err := m.worktrees(ctx, member.Repo)
+		if err != nil {
+			return err
+		}
+
+		for _, worktree := range worktrees {
+			if isDir(worktree.Path) && contains(ws.Dir, worktree.Path) && !ws.hasMemberAt(worktree.Path) {
+				nested = append(nested, underHome(m.Home, worktree.Path))
+			}
+		}
+	}
+
+	if len(nested) > 0 {
+		return &NestedWorktreeError{Dir: ws.Dir, Nested: nested}
+	}
+
+	return nil
 }
 
 // exitDir returns the directory to change to from cwd before ws is gone: the

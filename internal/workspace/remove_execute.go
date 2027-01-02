@@ -15,9 +15,6 @@ type RemoveReporter interface {
 	// repository, which can take long in a large one. Execute calls done when
 	// that ended, before it reports anything else.
 	Removing(repoID string) (done func())
-	// Outdated reports that soto may not know every merged branch of one
-	// repository, because it could not reach the remote.
-	Outdated(repoID string, reason error)
 	// Removed reports the worktree of one repository.
 	Removed(result RemoveResult)
 	// TeardownFailed reports the teardown script of one repository, whose
@@ -46,10 +43,6 @@ type RemoveResult struct {
 // continues after a failure, and running remove again completes the removal. The
 // error joins every failure that it reported.
 func (p *RemovePlan) Execute(ctx context.Context, runner Runner, reporter RemoveReporter) error {
-	for _, repo := range p.outdated {
-		reporter.Outdated(repo.id, repo.reason)
-	}
-
 	var failures []error
 
 	for _, item := range p.removals {

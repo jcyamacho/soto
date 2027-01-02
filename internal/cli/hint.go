@@ -35,6 +35,18 @@ func hint(err error) string {
 		return fmt.Sprintf("run: git -C %s worktree prune", quote(deleted.RepoPath))
 	}
 
+	if locked, ok := errors.AsType[*workspace.LockedError](err); ok {
+		return fmt.Sprintf("unlock it with: git -C %s worktree unlock %s", quote(locked.RepoPath), quote(locked.Dir))
+	}
+
+	if _, ok := errors.AsType[*workspace.NestedWorktreeError](err); ok {
+		return "remove them first"
+	}
+
+	if _, ok := errors.AsType[*workspace.AmbiguousBranchError](err); ok {
+		return "keep the branch in only one of them"
+	}
+
 	if remote, ok := errors.AsType[*workspace.AmbiguousRemoteError](err); ok {
 		return "set remote in " + remote.File
 	}
@@ -94,16 +106,6 @@ func suggestCreate(err error) error {
 	}
 
 	return fmt.Errorf("%w; create it with: %s", err, createLine(missing.ProjectID, missing.Branch))
-}
-
-// suggestByName adds how to use --force to the failed checks of remove --merged,
-// which does not accept that option.
-func suggestByName(err error) error {
-	if _, ok := errors.AsType[*workspace.ForceError](err); !ok {
-		return err
-	}
-
-	return errors.Join(err, errors.New("--merged does not accept --force; to use it, remove the workspace by its branch name"))
 }
 
 // suggestProject adds the option -p to the error of a directory outside every

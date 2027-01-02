@@ -28,8 +28,10 @@ checked out. soto creates worktrees too, and does the work around them:
 
 - **Starts from the latest code.** soto fetches the base branch before it
   creates a new branch. Without a connection, it uses what you have locally.
-- **Puts every branch in a predictable place,** such as
+- **Puts every new branch in a predictable place,** such as
   `~/soto/api/api-fix-login`.
+- **Works with the worktrees that you already have,** also when Git or another
+  tool created them.
 - **Prepares the directory.** Your setup script can install dependencies or
   link your `.env` file.
 - **Removes without losing work.** soto refuses to remove uncommitted changes,
@@ -109,17 +111,33 @@ If the workspace has uncommitted changes, soto stops and removes nothing. If the
 branch has changes that are not merged or pushed, soto removes the directory and
 keeps the branch.
 
-To remove all the workspaces of a project whose work is already in the base
-branch, run:
+Removing a workspace also deletes the files that Git ignores, such as a local
+database.
+
+`soto list` shows a workspace as `merged` when its work is already in the base
+branch, as far as your last fetch knows. soto recognizes merge commits, squashes,
+and rebases, but not a fast-forward merge. To remove several finished workspaces,
+pass all their branches:
 
 ```sh
-soto remove --merged
+soto remove fix-login new-search
 ```
 
-soto recognizes merge commits, squashes, and rebases, but not a fast-forward
-merge. `soto list` shows these workspaces as `merged`, as far as your last fetch
-knows. Like every removal, this also deletes files that Git ignores, such as a
-local database.
+## Use the worktrees that you already have
+
+If a repository already has worktrees, register it:
+
+```sh
+soto project add ~/code/api
+```
+
+Every worktree of the repository that is on a branch is now a workspace, in the
+directory where it is. `soto list` shows it, and `soto switch`, `soto exec`, and
+`soto remove` work with it. The same is true for the worktrees that you or a
+coding agent add later without soto.
+
+`soto remove` never deletes the original repository. It also keeps a worktree
+that is locked with `git worktree lock`.
 
 ## Work on several repositories together
 
@@ -204,7 +222,6 @@ that comes from a repository.
 | `soto list`                          | Lists the workspaces of all projects |
 | `soto exec [<branch>] -- <command>`  | Runs a command in a workspace        |
 | `soto remove <branch>...`            | Removes workspaces                   |
-| `soto remove --merged`               | Removes all merged workspaces        |
 | `soto project add [<path>]`          | Registers a repository               |
 | `soto project add --id … --member …` | Registers a group of repositories    |
 | `soto project list`                  | Lists the projects                   |

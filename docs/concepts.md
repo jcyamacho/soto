@@ -37,10 +37,38 @@ directory**.
 Git allows a branch to be checked out in only one worktree. Therefore one
 branch of a repository belongs to at most one workspace at a time.
 
+## Which worktrees are workspaces
+
+soto keeps no database. It asks Git which worktrees each repository has and which
+branch each one is on.
+
+**Repository project.** Every linked worktree of the repository that is on a
+branch is a workspace. It can be in any directory and have any directory name, and
+it does not matter whether soto, the user, or another tool created it. `list`,
+`switch`, `exec`, and `remove` treat all of them in the same way. To use soto for
+worktrees that already exist, register their repository with
+[`soto project add`](commands.md#soto-project-add).
+
+These worktrees are not workspaces of a repository project:
+
+- The source repository itself, which is the main worktree
+- A worktree with a detached HEAD, because a workspace is one branch. During a
+  rebase, a worktree has a detached HEAD too.
+- A member worktree in the workspace of a group project, which belongs to that
+  workspace
+
+**Group project.** A workspace is a directory at the place that the
+[layout](#workspace-layout) gives it, in which at least one member worktree is on
+the branch of that directory. soto does not combine worktrees from other
+directories into a group workspace.
+
+([0025](decisions/0025-treat-every-worktree-of-a-registered-repository-as-a-workspace.md))
+
 ## Workspace layout
 
-The **workspace root** is the directory that contains all workspace
-directories. The default is `~/soto`. A project can set its own root.
+The layout says where `soto create` puts a new workspace. The **workspace root**
+is the directory for the new workspaces of all projects. The default is `~/soto`.
+A project can set its own root.
 
 ```text
 <workspace-root>/<project>/<project>-<branch>             repository project
@@ -50,39 +78,26 @@ directories. The default is `~/soto`. A project can set its own root.
 `<member>` is the project id of the member.
 
 In the directory name, soto replaces each `/` of the branch name with `-`. For
-example, the branch `feature/login` of project `api` is at
-`~/soto/api/api-feature-login`. Any person or tool can compute the path of a
-workspace from the project id and the branch name.
+example, soto creates the branch `feature/login` of project `api` at
+`~/soto/api/api-feature-login`. A workspace that the user moved, or that another
+tool created, has another path. `soto switch <branch>` prints the path of any
+workspace.
 
 The name contains the project id because many tools, such as Docker Compose,
 identify a project only by the name of its directory.
 ([0020](decisions/0020-name-the-workspace-directory-after-the-project-and-the-branch.md))
 
-soto keeps no database. It finds workspaces by reading these directories and
-by asking Git which branch each worktree is on.
-
 ### Two branches with the same directory name
 
 Two branches of one project can map to the same directory name, for example
-`feature/x` and `feature-x`. Only one of them can have a workspace:
+`feature/x` and `feature-x`. soto can create a workspace for only one of them.
+`soto create` fails in its check step for the second branch, and names the branch
+that uses the directory.
 
-- `soto create` fails in its check step for the second branch, and names the
-  branch that uses the directory.
-- `soto switch` and `soto remove` compute the directory from the branch name,
-  then read the branch of the worktree from Git. If Git reports another
-  branch, the command treats the workspace as not found.
-- `soto list` shows a workspace only when the name of its directory matches the
-  project and the branch that Git reports for at least one of its worktrees. The
-  workspace of a repository project is therefore absent from the list after the
-  user moves its worktree to another branch with `git switch`.
-
-### Worktrees created by other tools
-
-soto recognizes a worktree that another tool created when it selects the project
-from the current directory. `list`, `switch`, and `remove` see only the
-workspace root. To bring the branch into soto, remove the worktree with
-`git worktree remove`, then run `soto create` with the same branch. soto reuses
-the local branch, so no commit is lost.
+In a group project, `soto switch`, `soto exec`, and `soto remove` compute the
+directory from the branch name, and then read the branches of its worktrees from
+Git. When none of them is on that branch, the command treats the workspace as not
+found.
 
 ## How soto selects the project
 

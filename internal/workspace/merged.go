@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jcyamacho/soto/internal/config"
 	"github.com/jcyamacho/soto/internal/git"
@@ -137,38 +136,4 @@ func (s source) compareWithBase(ctx context.Context, base recordedBase, branch s
 	}
 
 	return workUnmerged, nil
-}
-
-// outdatedRepo is a repository whose remote gave no answer.
-type outdatedRepo struct {
-	id     string
-	reason error
-}
-
-// fetchBases fetches the base branch of every repository, and returns the
-// repositories whose remote gave no answer. The error joins a CheckError for
-// each repository in which the fetch failed for another reason.
-func (m Manager) fetchBases(ctx context.Context, repos []config.Repository) ([]outdatedRepo, error) {
-	type result struct{ unreachable, err error }
-
-	results := mapAtOnce(repos, func(repo config.Repository) result {
-		unreachable, err := m.source(repo).fetchBase(ctx)
-
-		return result{unreachable: unreachable, err: err}
-	})
-
-	var outdated []outdatedRepo
-	var errs []error
-
-	for i, result := range results {
-		if result.err != nil {
-			errs = append(errs, &CheckError{Subject: repos[i].ID, Err: result.err})
-		}
-
-		if result.unreachable != nil {
-			outdated = append(outdated, outdatedRepo{id: repos[i].ID, reason: result.unreachable})
-		}
-	}
-
-	return outdated, errors.Join(errs...)
 }

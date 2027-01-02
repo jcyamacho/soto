@@ -56,6 +56,10 @@ func (a *app) switchTo(ctx context.Context, opts switchOptions) error {
 		return suggestCreate(err)
 	}
 
+	if err := ws.CheckDir(); err != nil {
+		return err
+	}
+
 	return a.arrive(ws.Dir)
 }
 
@@ -99,7 +103,14 @@ func (a *app) pick(ctx context.Context, opts switchOptions) error {
 		return err
 	}
 
-	return a.arrive(destinations[index].dir)
+	chosen := destinations[index]
+	if chosen.workspace != nil {
+		if err := chosen.workspace.CheckDir(); err != nil {
+			return err
+		}
+	}
+
+	return a.arrive(chosen.dir)
 }
 
 // listDestinations returns the workspaces and then the source repositories of the

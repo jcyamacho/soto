@@ -37,7 +37,7 @@ report are the same as in a pipe.
 When one of these steps takes a moment, soto shows a temporary line on standard
 error, and erases it before it writes anything else:
 
-- The check step of `create` or of `remove --merged`: `Checking api, web`
+- The check step of `create`: `Checking api, web`
 - Adding the worktree of one repository: `Creating api`
 - Removing the worktree of one repository: `Removing api`
 
@@ -59,8 +59,11 @@ These rules apply to every command:
 - soto deletes a branch with unmerged commits only with `--delete-branches`.
 - soto never deletes a branch whose name is the name of the base branch.
 - soto removes a worktree with uncommitted changes only with `--force`.
-- soto removes only worktrees that are inside a workspace root. soto never
-  removes a source repository.
+- soto removes only the worktrees of the workspaces that the user names. soto
+  never removes a source repository.
+- soto never removes a worktree that is locked in Git.
+- soto never removes a workspace whose directory contains another worktree of one
+  of its repositories.
 - soto never replaces an existing file when it creates links.
 - soto never changes or deletes an existing file in the config directory.
 - soto runs only the setup and teardown scripts in the config directory and the
@@ -77,6 +80,10 @@ soto create [-p <project>] [--base <ref>] [--no-fetch] [--setup | --no-setup]
 Creates the workspace for `<branch>`, or completes it if part of it exists.
 For a group project, soto processes every member.
 
+When the branch of a repository project already has a workspace, soto uses it in
+its current directory, also when another tool created it. With `--setup`, soto
+then runs the setup script there.
+
 ### Step 1: check
 
 soto creates no worktree and no branch in this step. It checks that `<branch>`
@@ -91,7 +98,8 @@ conditions:
   needs a new branch and `--base` is not given.
 - The destination directory is free, or it already is the worktree of the
   branch. A directory is free when it does not exist or is empty.
-- The branch is not checked out in a worktree outside this workspace.
+- The branch is not checked out in a worktree outside this workspace. For a
+  repository project, this is the source repository or a workspace of a group.
 - The base ref resolves to a commit, when the repository needs a new branch.
 
 soto runs the checks of all members at the same time, so the fetches run in
@@ -209,7 +217,9 @@ soto switch [-p <project>] [<branch>]
 
 With `<branch>`, `switch` prints the workspace directory of that branch and,
 with shell integration, changes to it. The command fails if the workspace does
-not exist, and names the `create` command.
+not exist, and names the `create` command. It also fails when the branch of a
+repository project is checked out in several worktrees, or when Git still lists
+the workspace but its directory was deleted.
 
 Without `<branch>`, `switch` opens an interactive picker. The picker lists
 every workspace, and then the source repository of every repository project.
@@ -259,13 +269,15 @@ pass the branch.
 ```text
 soto remove [-p <project>] [--force] [--no-teardown]
             [--keep-branches | --delete-branches] <branch>...
-soto remove [-p <project>] --merged [--no-teardown]
-            [--keep-branches | --delete-branches]
 ```
 
-Removes one or more workspaces of one project. The first form removes the
-workspaces of the given branches, and requires at least one. The second form
-removes every [merged workspace](#merged-workspaces) of the project.
+Removes the workspaces of one or more branches of one project, also when another
+tool created them.
+([0025](decisions/0025-treat-every-worktree-of-a-registered-repository-as-a-workspace.md))
+
+No option selects the workspaces. `soto list` shows which ones are
+[merged](#merged-workspaces).
+([0026](decisions/0026-show-merged-workspaces-and-remove-them-only-by-name.md))
 
 ### Step 1: check
 
@@ -277,10 +289,17 @@ nothing, in these cases:
   [shell integration](#soto-shell-init). The error names a directory to change
   to and the project to pass.
 - Git cannot read a repository of a workspace.
+- The branch of a repository project is checked out in several worktrees, which
+  Git allows only when it is forced. soto then does not choose one.
+- A worktree of a workspace is locked with `git worktree lock`. The error shows
+  the reason of the lock and the command that unlocks the worktree.
+- The directory of a workspace contains a worktree of one of its repositories that
+  does not belong to the workspace. Git can ignore that directory, and its
+  changes would then be lost without a check.
 - Git cannot read a worktree of a workspace, so soto does not know what would be
   lost.
 - A worktree of a workspace has uncommitted changes or untracked files.
-- The directory of a member worktree was deleted, but Git still lists the
+- The directory of a worktree was deleted, but Git still lists the
   worktree. soto then cannot check whether it had initialized submodules.
 - A worktree of a workspace contains initialized submodules. Git deletes their
   repositories together with the worktree, so unpushed commits would be lost.
@@ -292,31 +311,12 @@ nothing, in these cases:
 
 soto reports every failed check of every workspace.
 
-`--force` allows removal in all cases except the first three. soto then does not
+`--force` allows removal in all cases except the first six. soto then does not
 check the worktrees, and discards the changes, the submodules, and the other
 files.
 
-#### With `--merged`
-
-soto first fetches the base branch of each repository, because the merge often
-happens on the remote. Then it finds the merged workspaces, and runs the checks
-above for them. The command can therefore remove workspaces that `soto list`
-showed as `clean` before the fetch.
-
-If one merged workspace fails a check, soto removes none of them. The command
-also fails when the fetch fails or when Git cannot read a workspace of the
-project, because soto then cannot tell which workspaces are merged. Workspaces
-that are not merged stay and cause no error. If no workspace is merged, soto
-says so and exits with code 0.
-
-When a remote cannot be reached, or gives no answer in 30 seconds, soto prints a
-warning and uses the remote state that Git already has locally.
-
-`--merged` cannot be combined with `--force`. To discard something in a merged
-workspace, pass its branch and `--force`.
-
 Git does not report ignored files as changes, so soto deletes them together with
-the worktree, as it does for a removal by name.
+the worktree.
 
 ### Step 2: tear down
 
@@ -342,9 +342,6 @@ symbolic link. soto never removes the workspace root.
 If a repository fails in this step, soto continues with the others, reports
 the failure, and exits with code 1. The directory of a group workspace stays
 when a member failed. Running the same command again completes the removal.
-After `--merged`, a group workspace that lost only some of its worktrees is
-`incomplete`, and no longer counts as merged. Pass its branch to complete the
-removal.
 
 Without `--force`, a worktree also stays when it has new changes or untracked
 files since the check, for example files that the teardown script created. The
@@ -383,8 +380,9 @@ would be lost. That is the case when one of these conditions is true:
 In any other case soto keeps the branch.
 
 The base branch here is `<remote>/<base>`, or the default branch that Git
-recorded locally for the remote. `remove` fetches only with `--merged`.
-Otherwise it decides from the remote state that Git already has locally.
+recorded locally for the remote. `remove` does not contact the remote. It decides
+from the remote state that Git already has locally, so it can keep a branch that
+was merged on the remote after the last fetch.
 
 In a repository that [uses no remote](#the-remote-of-a-repository), the base
 branch is the local branch `<base>`. Without the `base` key, the base branch is
@@ -435,9 +433,9 @@ soto list [-p <project>]
 ```
 
 Lists workspaces, sorted by project and then by branch. Without `-p`, the list
-contains the workspaces of all valid projects. soto finds workspaces by
-reading the workspace root of each project, and reads the branch of each one
-from Git. soto ignores directories that are not workspaces.
+contains the workspaces of all valid projects, also the ones that another tool
+created. [Concepts](concepts.md#which-worktrees-are-workspaces) defines which
+worktrees are workspaces.
 
 | Column  | Content                                                   |
 | ------- | --------------------------------------------------------- |
@@ -486,8 +484,7 @@ These cases give another answer than a user could expect:
 - A squashed branch is `clean` when the base branch later changed the same
   lines.
 - A new workspace is `merged` when it starts from a branch that a merge commit
-  already added to the base branch. `remove --merged` removes it, without losing
-  a commit.
+  already added to the base branch.
 
 ## `soto exec`
 
@@ -496,9 +493,11 @@ soto exec [-p <project>] [<branch>] -- <command> [<arg>...]
 ```
 
 Runs a command in every worktree of a workspace. Without `<branch>`, soto
-uses the workspace that contains the current directory. Everything after `--`
-is the command and its arguments. soto runs the program directly, without a
-shell. To use shell syntax, run a shell, for example
+uses the workspace that contains the current directory. When one workspace is
+inside another, soto uses the inner one.
+
+Everything after `--` is the command and its arguments. soto runs the program
+directly, without a shell. To use shell syntax, run a shell, for example
 `soto exec -- sh -c 'git add -A && git commit -m wip'`.
 
 ### Step 1: check

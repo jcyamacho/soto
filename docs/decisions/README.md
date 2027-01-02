@@ -37,3 +37,5 @@ Each design decision has one record, in the MADR 4.0.0 format.
 22. [Publish the documentation as a website from this repository with VitePress](0022-publish-the-documentation-as-a-website-from-this-repository-with-vitepress.md)
 23. [Add color and progress only on a terminal](0023-add-color-and-progress-only-on-a-terminal.md)
 24. [Show each workspace in a picker built with Bubble Tea](0024-show-each-workspace-in-a-picker-built-with-bubble-tea.md)
+25. [Treat every worktree of a registered repository as a workspace](0025-treat-every-worktree-of-a-registered-repository-as-a-workspace.md)
+26. [Show merged workspaces, and remove them only by name](0026-show-merged-workspaces-and-remove-them-only-by-name.md)

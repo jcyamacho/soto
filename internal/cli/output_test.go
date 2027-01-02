@@ -89,7 +89,7 @@ func TestUserCanTurnColorOff(t *testing.T) {
 func TestTerminalShowsProgressDuringAFetch(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
-	w.ok(api, "create", "merged")
+	w.ok(api, "project", "add")
 	git(t, api, "config", "remote.origin.uploadpack", "sleep 0.5; git-upload-pack")
 
 	const progress = "Checking api "
@@ -102,9 +102,6 @@ func TestTerminalShowsProgressDuringAFetch(t *testing.T) {
 	wantContains(t, res.stderr, progress)
 	wantContains(t, res.stderr, "\r"+escape+"K"+escape+"?25hapi  ")
 	wantEqual(t, res.stdout, w.workspace("api", "second")+"\n")
-
-	res = w.ok(api, "remove", "--merged")
-	wantContains(t, res.stderr, progress)
 
 	w.env["TERM"] = "dumb"
 	res = w.ok(api, "create", "third")

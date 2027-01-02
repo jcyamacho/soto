@@ -167,8 +167,8 @@ func (s source) recordedOrNone(ctx context.Context, branch string) remoteAnswer 
 	return answer
 }
 
-// fetch fetches the base branch, and the branch of a workspace when branch is not
-// empty. info is the answer of the remote.
+// fetch fetches the branch of a workspace and its base. info is the answer of the
+// remote.
 func (s source) fetch(ctx context.Context, name string, info git.RemoteInfo, branch, baseOption string) (remoteAnswer, error) {
 	if info.DefaultBranch == "" {
 		hasBranches, err := s.repo.RemoteHasBranches(ctx, name)
@@ -198,33 +198,6 @@ func (s source) fetch(ctx context.Context, name string, info git.RemoteInfo, bra
 		hasBranch:     info.Branches[branch],
 		baseMissing:   baseOption == "" && s.Base != "" && !info.Branches[s.Base],
 	}, nil
-}
-
-// fetchBase fetches the base branch, so that Git knows the merges that happened
-// on the remote. unreachable is the reason why the remote gave no answer.
-func (s source) fetchBase(ctx context.Context) (unreachable, err error) {
-	if _, err := s.worktrees(ctx); err != nil {
-		return nil, err
-	}
-
-	name, err := s.remoteName(ctx)
-	if err != nil || name == "" {
-		return nil, err
-	}
-
-	var query []string
-	if s.Base != "" {
-		query = append(query, s.Base)
-	}
-
-	info, unreachable, err := s.askRemote(ctx, name, query)
-	if err != nil || unreachable != nil {
-		return unreachable, err
-	}
-
-	_, err = s.fetch(ctx, name, info, "", "")
-
-	return nil, err
 }
 
 // baseOnRemote returns the branch on the remote that a new branch starts from:

@@ -86,6 +86,10 @@ type Worktree struct {
 	// HEAD is detached or the repository is bare.
 	Branch string
 	Bare   bool
+	// Locked is true when Git must keep the worktree. LockReason is empty when the
+	// lock has no reason.
+	Locked     bool
+	LockReason string
 }
 
 // RemoteInfo is what a remote answers about its default branch and about the
@@ -265,6 +269,9 @@ func parseWorktree(entry string) Worktree {
 			worktree.Branch = strings.TrimPrefix(value, localPrefix)
 		case "bare":
 			worktree.Bare = true
+		case "locked":
+			worktree.Locked = true
+			worktree.LockReason = value
 		}
 	}
 

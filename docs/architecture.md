@@ -4,8 +4,8 @@ soto is written in Go and is distributed as one binary. It runs the `git`
 program for every Git operation and requires Git 2.38 or later. It supports
 macOS and Linux.
 
-The only inputs of soto are the config directory, the workspace root on disk,
-and what Git reports. soto stores nothing else.
+The only inputs of soto are the config directory, the workspace directories on
+disk, and what Git reports. soto stores nothing else.
 
 ## Packages
 
@@ -47,7 +47,9 @@ says nothing about the directory.
 - `Valid` has the projects that a command can use. A `config.Project` holds its
   repositories as `config.Repository` values: one for a repository project, or
   the members of a group project in their order. Code that receives a project
-  therefore never looks up a member and never meets an invalid one.
+  therefore never looks up a member and never meets an invalid one. A repository
+  project also names the directories of the groups that contain it, because the
+  worktrees there belong to the workspaces of the group.
 - `Invalid` has an `InvalidProjectError` for each project that breaks a rule.
   The error names the file and the rule. `Projects.Get` returns it, so a
   command that needs the project fails, and `soto project list` can still show
@@ -82,18 +84,19 @@ need:
 - `AddRepository` registers the repository that contains a directory.
   `SelectOrAddProject` does so only when no project has that repository, which
   is the automatic registration of `soto create`.
-- `Find` and `List` find workspaces on disk. They compare the directories of
-  the layout with the worktrees that Git reports. When `List` cannot read a
-  project, it returns the workspaces of the others together with the error.
+- `Find` and `List` find workspaces. Both first read the worktrees of every
+  repository that they need from Git. For a repository project,
+  `repositoryWorkspaces` decides which of these worktrees are workspaces, also for
+  `PlanCreate`. For a group project, they compare the directories of the layout
+  with the worktrees. When `List` cannot read a project, it returns the workspaces
+  of the others together with the error.
 - `Statuses` and `ProjectStatuses` read the condition of workspaces and of
   projects. They run at the same time for several items, because each item needs
   its own git processes.
 - `Inspect` and `InspectWorktree` read the state, the changes, and the last
   commits that the picker of `soto switch` shows.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
-- `PlanRemove`, `PlanRemoveMerged`, and `RemovePlan.Execute` implement
-  `soto remove`. `PlanRemoveMerged` chooses the workspaces that `Statuses`
-  reports as merged.
+- `PlanRemove` and `RemovePlan.Execute` implement `soto remove`.
 - `Target` and `Workspace.Exec` implement `soto exec`.
 - `Branches` lists the branches that the completions offer.
 
@@ -196,9 +199,6 @@ caller inside one of its workspaces. `cli` sends the shell there after
 `Execute`, when the current directory no longer exists. Without shell
 integration, the check phase fails instead.
 
-The check of `remove --merged` also fetches the base branches. It still removes
-nothing.
-
 The check of `create` contacts the remote, so `PlanCreate` runs the check of
 each member in its own goroutine and collects the results in member order.
 
@@ -271,9 +271,9 @@ These details prevent errors that are easy to make:
 - **The default branch of the remote.** The local record is the ref
   `refs/remotes/<remote>/HEAD`, which can be missing or out of date. soto uses
   it only with `--no-fetch`, when the remote gives no answer or reports no
-  default branch, and in `list` and `remove`. `create` and `remove --merged`
-  update the record when the remote reports another default branch, so that
-  `remove` can protect the base branch. Git does not always create the record,
+  default branch, and in `list` and `remove`. `create` updates the record when
+  the remote reports another default branch, so that `remove` can protect the base
+  branch. Git does not always create the record,
   for example after `git remote add` and `git push`.
 - **A remote that gives no answer.** A host behind a firewall or a VPN can
   leave `git ls-remote` waiting for minutes. soto stops it after 30 seconds,

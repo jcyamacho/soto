@@ -43,6 +43,18 @@ func (e *NotFoundError) Error() string {
 	return fmt.Sprintf("the workspace %q of project %q does not exist", e.Branch, e.ProjectID)
 }
 
+// AmbiguousBranchError reports a branch of a repository project that is checked
+// out in several worktrees. Git allows that only when it is forced.
+type AmbiguousBranchError struct {
+	Branch string
+	// Dirs are the directories of the worktrees.
+	Dirs []string
+}
+
+func (e *AmbiguousBranchError) Error() string {
+	return fmt.Sprintf("branch %q is checked out in several worktrees: %s", e.Branch, strings.Join(e.Dirs, ", "))
+}
+
 // MissingWorktreeError reports a workspace without the worktree of one
 // repository. Creating the workspace again adds it.
 type MissingWorktreeError struct {
@@ -124,6 +136,39 @@ type CurrentDirError struct {
 
 func (e *CurrentDirError) Error() string {
 	return "the current directory is inside the workspace " + e.Dir
+}
+
+// LockedError reports a worktree that the user or a tool locked in Git. remove
+// keeps it, also with RemoveOptions.Force.
+type LockedError struct {
+	// Dir is the directory of the worktree.
+	Dir string
+	// RepoPath is the main worktree of the repository.
+	RepoPath string
+	// Reason is empty when the lock has no reason.
+	Reason string
+}
+
+func (e *LockedError) Error() string {
+	if e.Reason == "" {
+		return fmt.Sprintf("the worktree %s is locked", e.Dir)
+	}
+
+	return fmt.Sprintf("the worktree %s is locked (%s)", e.Dir, e.Reason)
+}
+
+// NestedWorktreeError reports a workspace whose directory contains worktrees that
+// do not belong to it. Their changes would be lost without a check, so remove
+// keeps the workspace, also with RemoveOptions.Force.
+type NestedWorktreeError struct {
+	// Dir is the directory of the workspace.
+	Dir string
+	// Nested are the directories of the other worktrees.
+	Nested []string
+}
+
+func (e *NestedWorktreeError) Error() string {
+	return fmt.Sprintf("the workspace %s contains other worktrees: %s", e.Dir, strings.Join(e.Nested, ", "))
 }
 
 // ForceReason says why remove needs RemoveOptions.Force.

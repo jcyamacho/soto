@@ -1,6 +1,6 @@
 ---
-status: accepted
-date: 2027-01-01
+status: superseded by ADR-0026
+date: 2027-01-02
 ---
 
 # Find merged workspaces from Git and remove them together
@@ -134,6 +134,9 @@ check that:
 
 ## More Information
 
+* [Show merged workspaces, and remove them only by name](0026-show-merged-workspaces-and-remove-them-only-by-name.md)
+  replaces this record. It keeps the rules that decide whether a workspace is
+  merged, and removes `remove --merged`.
 * [Derive all state from the layout and Git](0005-derive-all-state-from-the-layout-and-git.md)
   gives the reason why soto keeps no record of finished workspaces.
 * [Check first, and do not undo a failed run](0008-check-first-and-do-not-undo-a-failed-run.md)

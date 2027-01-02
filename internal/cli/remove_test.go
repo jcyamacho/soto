@@ -213,15 +213,16 @@ func TestRemoveDoesNotChangeDirectoryFromOutside(t *testing.T) {
 func TestRemoveReportsRepositoryThatGitCannotReadWithOtherFailedChecks(t *testing.T) {
 	w := newWorld(t)
 	api := w.repo("api")
-	w.ok(api, "create", "x")
+	w.group(api)
+	w.ok(w.home, "create", "-p", "checkout", "x")
 
 	breakRepository(t, api)
 
-	res := w.fails(1, w.home, "remove", "-p", "api", "missing", "x")
+	res := w.fails(1, w.home, "remove", "-p", "checkout", "missing", "x")
 
-	wantContains(t, res.stderr, `the workspace "missing" of project "api" does not exist`)
+	wantContains(t, res.stderr, `the workspace "missing" of project "checkout" does not exist`)
 	wantContains(t, res.stderr, "soto: x: cannot read the repository "+api+": ")
-	wantEqual(t, exists(w.workspace("api", "x")), true)
+	wantEqual(t, exists(w.workspace("checkout", "x", "api")), true)
 }
 
 func TestRemoveRequiresForceForWorktreeThatGitCannotRead(t *testing.T) {
@@ -304,7 +305,9 @@ func TestRemoveContinuesAfterFailureAndSecondRunCompletes(t *testing.T) {
 	w.group(api, web)
 	w.ok(w.home, "create", "-p", "checkout", "x")
 	locked := w.workspace("checkout", "x", "api")
-	git(t, api, "worktree", "lock", locked)
+
+	// The lock comes after the checks, so Git refuses the removal.
+	w.script("web", "teardown", `git -C "$SOTO_WORKSPACE/api" worktree lock "$SOTO_WORKSPACE/api"`)
 
 	res := w.fails(1, w.home, "remove", "-p", "checkout", "x")
 	wantContains(t, res.stderr, "api  failed")

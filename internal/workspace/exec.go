@@ -42,13 +42,20 @@ func (m Manager) locate(ctx context.Context, p config.Project, branch, dir strin
 		return Workspace{}, err
 	}
 
+	var found *Workspace
+
+	// A worktree can be inside another one, so the deepest directory wins.
 	for _, ws := range workspaces {
-		if contains(ws.Dir, dir) {
-			return ws, nil
+		if contains(ws.Dir, dir) && (found == nil || contains(found.Dir, ws.Dir)) {
+			found = &ws
 		}
 	}
 
-	return Workspace{}, fmt.Errorf("%w of project %q", ErrOutsideWorkspace, p.ID)
+	if found == nil {
+		return Workspace{}, fmt.Errorf("%w of project %q", ErrOutsideWorkspace, p.ID)
+	}
+
+	return *found, nil
 }
 
 func checkOnBranch(ws Workspace, member Member) error {

@@ -79,7 +79,7 @@ func (m Manager) PlanCreate(ctx context.Context, p config.Project, branch string
 	dir := workspaceDir(p, branch)
 
 	results := mapAtOnce(p.Repos, func(repo config.Repository) result {
-		member, err := m.checkMember(ctx, repo, memberDir(p, dir, repo), branch, opts)
+		member, err := m.checkMember(ctx, p, repo, branch, opts)
 
 		return result{member: member, err: err}
 	})
@@ -106,6 +106,12 @@ func (m Manager) PlanCreate(ctx context.Context, p config.Project, branch string
 		return nil, err
 	}
 
+	// The workspace of a repository project can already exist in another
+	// directory.
+	if !p.Group {
+		dir = members[0].dir
+	}
+
 	return &CreatePlan{Dir: dir, project: p, branch: branch, setup: opts.Setup, members: members}, nil
 }
 
@@ -122,10 +128,15 @@ func checkGroupDir(dir string) error {
 
 // checkMember runs the checks of one repository and returns what create must do
 // there. The error joins every failed check.
-func (m Manager) checkMember(ctx context.Context, repo config.Repository, dir, branch string, opts CreateOptions) (memberPlan, error) {
+func (m Manager) checkMember(ctx context.Context, p config.Project, repo config.Repository, branch string, opts CreateOptions) (memberPlan, error) {
 	s := m.source(repo)
 
 	worktrees, err := s.worktrees(ctx)
+	if err != nil {
+		return memberPlan{}, err
+	}
+
+	dir, err := m.destinationDir(p, repo, worktrees, branch)
 	if err != nil {
 		return memberPlan{}, err
 	}
@@ -173,6 +184,23 @@ func (m Manager) checkMember(ctx context.Context, repo config.Repository, dir, b
 	}
 
 	return plan, nil
+}
+
+// destinationDir returns where the worktree of repo belongs: in a repository
+// project, the workspace that the branch already has, and otherwise the place
+// that the layout gives it.
+func (m Manager) destinationDir(p config.Project, repo config.Repository, worktrees []git.Worktree, branch string) (string, error) {
+	dir := memberDir(p, workspaceDir(p, branch), repo)
+	if p.Group {
+		return dir, nil
+	}
+
+	ws, err := workspaceOn(p, m.repositoryWorkspaces(p, worktrees), branch)
+	if _, missing := errors.AsType[*NotFoundError](err); missing {
+		return dir, nil
+	}
+
+	return ws.Dir, err
 }
 
 // chooseAction returns the first case of create that applies: the worktree

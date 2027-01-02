@@ -69,6 +69,10 @@ type Project struct {
 	// Repos has the only repository of a repository project, or the members of
 	// a group project in their configured order.
 	Repos []Repository
+	// GroupDirs are the directories that hold the workspaces of the group
+	// projects with this repository project as a member. It is empty for a group
+	// project.
+	GroupDirs []string
 }
 
 // Repository returns the repository of a repository project. The boolean is
@@ -93,7 +97,8 @@ func (p Project) TeardownScript() string { return teardownScriptPath(p.Dir) }
 // a group project.
 func (p Project) FilesDir() string { return filesDirPath(p.Dir) }
 
-// WorkspacesDir is the directory that holds the workspaces of the project.
+// WorkspacesDir is the directory in which soto creates the workspaces of the
+// project.
 func (p Project) WorkspacesDir() string { return filepath.Join(p.WorkspaceRoot, p.ID) }
 
 // InvalidProjectError reports a project directory whose configuration breaks a
@@ -184,13 +189,15 @@ type definition struct {
 
 func (d definition) group() bool { return len(d.members) > 0 }
 
+func (d definition) workspacesDir() string { return filepath.Join(d.workspaceRoot, d.id) }
+
 // project returns the project with its repositories.
 func (d definition) project(repos []Repository) Project {
 	return Project{ID: d.id, Dir: d.dir, WorkspaceRoot: d.workspaceRoot, Group: d.group(), Repos: repos}
 }
 
 func (d definition) invalid(err error) *InvalidProjectError {
-	return &InvalidProjectError{ID: d.id, WorkspacesDir: filepath.Join(d.workspaceRoot, d.id), Err: err}
+	return &InvalidProjectError{ID: d.id, WorkspacesDir: d.workspacesDir(), Err: err}
 }
 
 // invalidFile is invalid for a rule about the content of the project file.
@@ -231,13 +238,32 @@ func (r registry) members(ids []string) ([]Repository, error) {
 	return repos, nil
 }
 
+// groupDirs returns the directories that hold the workspaces of the group
+// projects, by the id of each member. A group project with another invalid member
+// still owns its workspaces.
+func (r registry) groupDirs() map[string][]string {
+	dirs := map[string][]string{}
+
+	for _, def := range r.definitions {
+		for _, id := range def.members {
+			dirs[id] = append(dirs[id], def.workspacesDir())
+		}
+	}
+
+	return dirs
+}
+
 // projects resolves the members of the group projects.
 func (r registry) projects() Projects {
 	var projects Projects
 
+	groupDirs := r.groupDirs()
+
 	for _, def := range r.definitions {
 		if !def.group() {
-			projects.Valid = append(projects.Valid, def.project([]Repository{def.repo}))
+			p := def.project([]Repository{def.repo})
+			p.GroupDirs = groupDirs[def.id]
+			projects.Valid = append(projects.Valid, p)
 
 			continue
 		}
