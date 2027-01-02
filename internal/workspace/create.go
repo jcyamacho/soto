@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
 
 	"github.com/jcyamacho/soto/internal/config"
 	"github.com/jcyamacho/soto/internal/git"
@@ -72,35 +71,38 @@ func (m Manager) PlanCreate(ctx context.Context, p config.Project, branch string
 		return nil, fmt.Errorf("%q is not a valid branch name", branch)
 	}
 
+	type result struct {
+		member memberPlan
+		err    error
+	}
+
 	dir := workspaceDir(p, branch)
-	members := make([]memberPlan, len(p.Repos))
-	memberErrs := make([]error, len(p.Repos))
 
-	// The check of each member contacts its remote, so the members run at the
-	// same time.
-	var wg sync.WaitGroup
+	results := mapAtOnce(p.Repos, func(repo config.Repository) result {
+		member, err := m.checkMember(ctx, repo, memberDir(p, dir, repo), branch, opts)
 
-	for i, repo := range p.Repos {
-		wg.Go(func() {
-			member, err := m.checkMember(ctx, repo, memberDir(p, dir, repo), branch, opts)
-			if err != nil {
-				memberErrs[i] = &CheckError{Subject: repo.ID, Err: err}
+		return result{member: member, err: err}
+	})
 
-				return
-			}
+	var errs []error
 
-			members[i] = member
-		})
-	}
-
-	wg.Wait()
-
-	var dirErr error
 	if p.Group {
-		dirErr = checkGroupDir(dir)
+		errs = append(errs, checkGroupDir(dir))
 	}
 
-	if err := errors.Join(dirErr, errors.Join(memberErrs...)); err != nil {
+	members := make([]memberPlan, 0, len(results))
+
+	for i, result := range results {
+		if result.err != nil {
+			errs = append(errs, &CheckError{Subject: p.Repos[i].ID, Err: result.err})
+
+			continue
+		}
+
+		members = append(members, result.member)
+	}
+
+	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
 

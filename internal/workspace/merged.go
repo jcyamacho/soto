@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/jcyamacho/soto/internal/config"
 	"github.com/jcyamacho/soto/internal/git"
@@ -152,7 +151,7 @@ type outdatedRepo struct {
 func (m Manager) fetchBases(ctx context.Context, repos []config.Repository) ([]outdatedRepo, error) {
 	type result struct{ unreachable, err error }
 
-	results := mapParallel(repos, func(repo config.Repository) result {
+	results := mapAtOnce(repos, func(repo config.Repository) result {
 		unreachable, err := m.source(repo).fetchBase(ctx)
 
 		return result{unreachable: unreachable, err: err}
@@ -172,39 +171,4 @@ func (m Manager) fetchBases(ctx context.Context, repos []config.Repository) ([]o
 	}
 
 	return outdated, errors.Join(errs...)
-}
-
-// fetchBase fetches the base branch, so that Git knows the merges that happened
-// on the remote. unreachable is the reason why the remote gave no answer.
-func (s source) fetchBase(ctx context.Context) (unreachable, err error) {
-	if _, err := s.worktrees(ctx); err != nil {
-		return nil, err
-	}
-
-	name, err := s.remoteName(ctx)
-	if err != nil || name == "" {
-		return nil, err
-	}
-
-	var query []string
-	if s.Base != "" {
-		query = append(query, s.Base)
-	}
-
-	info, contactErr := s.repo.LsRemote(ctx, name, query...)
-	if contactErr != nil && ctx.Err() != nil {
-		return nil, contactErr
-	}
-
-	if contactErr != nil {
-		return unreachableError(name, contactErr), nil
-	}
-
-	_, err = s.fetch(ctx, name, info, "", "")
-
-	return nil, err
-}
-
-func unreachableError(remote string, err error) error {
-	return fmt.Errorf("cannot reach remote %q: %w", remote, err)
 }

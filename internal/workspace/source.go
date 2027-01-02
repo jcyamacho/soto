@@ -13,8 +13,6 @@ import (
 	"github.com/jcyamacho/soto/internal/git"
 )
 
-const defaultRemote = "origin"
-
 // source is a source repository. It chooses the remote and the base branch, so
 // that create and remove always agree on them.
 type source struct {
@@ -55,64 +53,6 @@ func (s source) worktrees(ctx context.Context) ([]git.Worktree, error) {
 	}
 
 	return worktrees, nil
-}
-
-// remoteName chooses the remote that soto uses. The name is empty when the
-// repository has no such remote. The error is an AmbiguousRemoteError when
-// nothing shows which remote to use.
-func (s source) remoteName(ctx context.Context) (string, error) {
-	remotes, err := s.repo.Remotes(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	name := cmp.Or(s.Remote, defaultRemote)
-
-	switch {
-	case slices.Contains(remotes, name):
-		return name, nil
-	case s.Remote != "" || len(remotes) == 0:
-		return "", nil
-	case len(remotes) == 1:
-		return remotes[0], nil
-	}
-
-	return "", &AmbiguousRemoteError{Remotes: remotes, File: s.File()}
-}
-
-// remoteState is what soto knows about the remote of a repository.
-type remoteState struct {
-	// name is empty when the repository has no remote.
-	name string
-	// empty is true when the remote has no branch as far as soto knows.
-	empty bool
-	// defaultBranch is empty when nothing names it.
-	defaultBranch string
-}
-
-// inUse reports whether the repository works with the branches of its remote.
-// Otherwise it works only with its local branches.
-func (r remoteState) inUse() bool { return r.name != "" && !r.empty }
-
-// recordedRemote returns what Git knows locally about the remote. Git has no
-// branch of a remote that the user added and has not pushed to or fetched
-// from.
-func (s source) recordedRemote(ctx context.Context, name string) (remoteState, error) {
-	if name == "" {
-		return remoteState{}, nil
-	}
-
-	_, onRemote, err := s.repo.Branches(ctx, name)
-	if err != nil {
-		return remoteState{}, err
-	}
-
-	defaultBranch, err := s.repo.RemoteDefaultBranch(ctx, name)
-	if err != nil {
-		return remoteState{}, err
-	}
-
-	return remoteState{name: name, empty: len(onRemote) == 0, defaultBranch: defaultBranch}, nil
 }
 
 // baseBranch is the branch that new branches start from and that remove

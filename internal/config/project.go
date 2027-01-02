@@ -289,14 +289,11 @@ func (s *Store) readRegistry() (registry, error) {
 			continue
 		}
 
-		def, err := s.readDefinition(id)
-		if invalid, ok := errors.AsType[*InvalidProjectError](err); ok {
+		def, invalid := s.readDefinition(id)
+		if invalid != nil {
 			reg.invalid[id] = invalid
 
 			continue
-		}
-		if err != nil {
-			return registry{}, err
 		}
 
 		reg.definitions[id] = def
@@ -305,9 +302,9 @@ func (s *Store) readRegistry() (registry, error) {
 	return reg, nil
 }
 
-// readDefinition reads one project directory. The error is an
-// InvalidProjectError when the content breaks a rule.
-func (s *Store) readDefinition(id string) (definition, error) {
+// readDefinition reads one project directory. The error is nil when the content
+// follows every rule.
+func (s *Store) readDefinition(id string) (definition, *InvalidProjectError) {
 	def := s.newDefinition(id)
 
 	if !validID(id) {

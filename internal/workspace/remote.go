@@ -4,10 +4,71 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jcyamacho/soto/internal/git"
 )
+
+const defaultRemote = "origin"
+
+// remoteName chooses the remote that soto uses. The name is empty when the
+// repository has no such remote. The error is an AmbiguousRemoteError when
+// nothing shows which remote to use.
+func (s source) remoteName(ctx context.Context) (string, error) {
+	remotes, err := s.repo.Remotes(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	name := cmp.Or(s.Remote, defaultRemote)
+
+	switch {
+	case slices.Contains(remotes, name):
+		return name, nil
+	case s.Remote != "" || len(remotes) == 0:
+		return "", nil
+	case len(remotes) == 1:
+		return remotes[0], nil
+	}
+
+	return "", &AmbiguousRemoteError{Remotes: remotes, File: s.File()}
+}
+
+// remoteState is what soto knows about the remote of a repository.
+type remoteState struct {
+	// name is empty when the repository has no remote.
+	name string
+	// empty is true when the remote has no branch as far as soto knows.
+	empty bool
+	// defaultBranch is empty when nothing names it.
+	defaultBranch string
+}
+
+// inUse reports whether the repository works with the branches of its remote.
+// Otherwise it works only with its local branches.
+func (r remoteState) inUse() bool { return r.name != "" && !r.empty }
+
+// recordedRemote returns what Git knows locally about the remote. Git has no
+// branch of a remote that the user added and has not pushed to or fetched
+// from.
+func (s source) recordedRemote(ctx context.Context, name string) (remoteState, error) {
+	if name == "" {
+		return remoteState{}, nil
+	}
+
+	_, onRemote, err := s.repo.Branches(ctx, name)
+	if err != nil {
+		return remoteState{}, err
+	}
+
+	defaultBranch, err := s.repo.RemoteDefaultBranch(ctx, name)
+	if err != nil {
+		return remoteState{}, err
+	}
+
+	return remoteState{name: name, empty: len(onRemote) == 0, defaultBranch: defaultBranch}, nil
+}
 
 // remoteAnswer is what create knows about the remote after the fetch, or from
 // the local records when soto does not contact the remote.
@@ -40,13 +101,13 @@ func (s source) inspectRemote(ctx context.Context, branch string, opts CreateOpt
 		query = append(query, base)
 	}
 
-	info, contactErr := s.repo.LsRemote(ctx, name, query...)
-	if contactErr == nil {
-		return s.fetch(ctx, name, info, branch, opts.Base)
+	info, unreachable, err := s.askRemote(ctx, name, query)
+	if err != nil {
+		return remoteAnswer{}, err
 	}
 
-	if ctx.Err() != nil {
-		return remoteAnswer{}, contactErr
+	if unreachable == nil {
+		return s.fetch(ctx, name, info, branch, opts.Base)
 	}
 
 	answer, err := s.recordedAnswer(ctx, name, branch)
@@ -54,9 +115,25 @@ func (s source) inspectRemote(ctx context.Context, branch string, opts CreateOpt
 		return remoteAnswer{}, err
 	}
 
-	answer.unreachable = unreachableError(name, contactErr)
+	answer.unreachable = unreachable
 
 	return answer, nil
+}
+
+// askRemote asks the remote for its default branch and for the given branches.
+// unreachable is the reason why the remote gave no answer. An interruption says
+// nothing about the remote, so it is an error.
+func (s source) askRemote(ctx context.Context, name string, branches []string) (info git.RemoteInfo, unreachable, err error) {
+	info, err = s.repo.LsRemote(ctx, name, branches...)
+	if err == nil {
+		return info, nil, nil
+	}
+
+	if ctx.Err() != nil {
+		return git.RemoteInfo{}, nil, err
+	}
+
+	return git.RemoteInfo{}, fmt.Errorf("cannot reach remote %q: %w", name, err), nil
 }
 
 // recordedAnswer answers from what Git knows locally about the remote.
@@ -121,6 +198,33 @@ func (s source) fetch(ctx context.Context, name string, info git.RemoteInfo, bra
 		hasBranch:     info.Branches[branch],
 		baseMissing:   baseOption == "" && s.Base != "" && !info.Branches[s.Base],
 	}, nil
+}
+
+// fetchBase fetches the base branch, so that Git knows the merges that happened
+// on the remote. unreachable is the reason why the remote gave no answer.
+func (s source) fetchBase(ctx context.Context) (unreachable, err error) {
+	if _, err := s.worktrees(ctx); err != nil {
+		return nil, err
+	}
+
+	name, err := s.remoteName(ctx)
+	if err != nil || name == "" {
+		return nil, err
+	}
+
+	var query []string
+	if s.Base != "" {
+		query = append(query, s.Base)
+	}
+
+	info, unreachable, err := s.askRemote(ctx, name, query)
+	if err != nil || unreachable != nil {
+		return unreachable, err
+	}
+
+	_, err = s.fetch(ctx, name, info, "", "")
+
+	return nil, err
 }
 
 // baseOnRemote returns the branch on the remote that a new branch starts from:

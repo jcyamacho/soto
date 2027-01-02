@@ -21,7 +21,12 @@ func (a *app) projectCommand() *cobra.Command {
 		RunE:  helpOrUnknown,
 	}
 
-	cmd.AddCommand(a.projectAddCommand(), a.projectListCommand(), a.projectSetupCommand(), a.projectTeardownCommand())
+	cmd.AddCommand(
+		a.projectAddCommand(),
+		a.projectListCommand(),
+		a.projectScriptCommand("setup", workspace.AddSetupScript, config.Project.SetupScript),
+		a.projectScriptCommand("teardown", workspace.AddTeardownScript, config.Project.TeardownScript),
+	)
 
 	return cmd
 }
@@ -199,80 +204,41 @@ func projectStateText(state workspace.ProjectState) string {
 	return "unknown"
 }
 
-type projectSetupOptions struct {
+type projectScriptOptions struct {
 	project string
 }
 
-func (a *app) projectSetupCommand() *cobra.Command {
-	var opts projectSetupOptions
+// projectScriptCommand defines the command that edits one script of a project.
+// name is the name of the command and of the script, add creates a missing
+// script, and path returns its place.
+func (a *app) projectScriptCommand(name string, add func(config.Project) error, path func(config.Project) string) *cobra.Command {
+	var opts projectScriptOptions
 
 	cmd := &cobra.Command{
-		Use:   "setup [-p <project>]",
-		Short: "Edit the setup script of a project",
-		Long: "Opens the setup script of a project in the editor named by $VISUAL or\n" +
+		Use:   name + " [-p <project>]",
+		Short: "Edit the " + name + " script of a project",
+		Long: "Opens the " + name + " script of a project in the editor named by $VISUAL or\n" +
 			"$EDITOR. If the script does not exist, soto first creates it from a template\n" +
 			"and makes it executable.",
 		Args:                  checkArgs(cobra.NoArgs),
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.editSetup(cmd.Context(), opts)
+			p, err := a.project(cmd.Context(), opts.project)
+			if err != nil {
+				return err
+			}
+
+			if err := add(p); err != nil {
+				return err
+			}
+
+			return a.edit(cmd.Context(), path(p))
 		},
 	}
 
 	a.projectFlag(cmd, &opts.project)
 
 	return cmd
-}
-
-func (a *app) editSetup(ctx context.Context, opts projectSetupOptions) error {
-	p, err := a.project(ctx, opts.project)
-	if err != nil {
-		return err
-	}
-
-	if err := workspace.AddSetupScript(p); err != nil {
-		return err
-	}
-
-	return a.edit(ctx, p.SetupScript())
-}
-
-type projectTeardownOptions struct {
-	project string
-}
-
-func (a *app) projectTeardownCommand() *cobra.Command {
-	var opts projectTeardownOptions
-
-	cmd := &cobra.Command{
-		Use:   "teardown [-p <project>]",
-		Short: "Edit the teardown script of a project",
-		Long: "Opens the teardown script of a project in the editor named by $VISUAL or\n" +
-			"$EDITOR. If the script does not exist, soto first creates it from a template\n" +
-			"and makes it executable.",
-		Args:                  checkArgs(cobra.NoArgs),
-		DisableFlagsInUseLine: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.editTeardown(cmd.Context(), opts)
-		},
-	}
-
-	a.projectFlag(cmd, &opts.project)
-
-	return cmd
-}
-
-func (a *app) editTeardown(ctx context.Context, opts projectTeardownOptions) error {
-	p, err := a.project(ctx, opts.project)
-	if err != nil {
-		return err
-	}
-
-	if err := workspace.AddTeardownScript(p); err != nil {
-		return err
-	}
-
-	return a.edit(ctx, p.TeardownScript())
 }
 
 // edit opens a file or a directory in the editor of the user.
