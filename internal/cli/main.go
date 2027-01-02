@@ -34,7 +34,7 @@ func Main(ctx context.Context) int {
 		Environ:          os.Environ(),
 		Dir:              dir,
 		Home:             home,
-		Pick:             terminalPicker(os.Stdin),
+		Pick:             terminalPicker(os.Stdin, os.Environ()),
 	}
 
 	return Run(ctx, env)

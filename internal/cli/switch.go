@@ -3,11 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/jcyamacho/soto/internal/config"
+	"github.com/jcyamacho/soto/internal/picker"
 	"github.com/jcyamacho/soto/internal/workspace"
 )
 
@@ -24,7 +24,8 @@ func (a *app) switchCommand() *cobra.Command {
 		Use:   "switch [-p <project>] [<branch>]",
 		Short: "Change to the workspace of a branch",
 		Long: "With <branch>, changes to the workspace directory of that branch.\n" +
-			"Without <branch>, opens a picker of every workspace and source repository.",
+			"Without <branch>, opens a picker of every workspace and source repository. A\n" +
+			"panel shows the changes and the last commits of the current one.",
 		Args:                  checkArgs(cobra.MaximumNArgs(1)),
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     firstArg(a.completeBranches(&opts.project, a.branchesWithWorkspace)),
@@ -61,8 +62,9 @@ func (a *app) switchTo(ctx context.Context, opts switchOptions) error {
 // destination is one entry of the picker.
 type destination struct {
 	project string
-	name    string
 	dir     string
+	// workspace is nil for a source repository.
+	workspace *workspace.Workspace
 }
 
 func (a *app) pick(ctx context.Context, opts switchOptions) error {
@@ -90,7 +92,9 @@ func (a *app) pick(ctx context.Context, opts switchOptions) error {
 		return errors.New("there is no workspace or source repository to switch to")
 	}
 
-	index, err := a.env.Pick(ctx, destinationLabels(destinations, a.env.Home))
+	index, err := a.env.Pick(ctx, pickerItems(destinations), func(ctx context.Context, index int) picker.Detail {
+		return a.describe(ctx, destinations[index])
+	})
 	if err != nil {
 		return err
 	}
@@ -103,29 +107,29 @@ func (a *app) pick(ctx context.Context, opts switchOptions) error {
 func listDestinations(workspaces []workspace.Workspace, projects []config.Project) []destination {
 	var destinations []destination
 	for _, ws := range workspaces {
-		destinations = append(destinations, destination{project: ws.Project.ID, name: ws.Branch, dir: ws.Dir})
+		destinations = append(destinations, destination{project: ws.Project.ID, dir: ws.Dir, workspace: &ws})
 	}
 
 	for _, p := range projects {
 		if repo, ok := p.Repository(); ok {
-			destinations = append(destinations, destination{project: p.ID, name: "(source)", dir: repo.Path})
+			destinations = append(destinations, destination{project: p.ID, dir: repo.Path})
 		}
 	}
 
 	return destinations
 }
 
-func destinationLabels(destinations []destination, home string) []string {
-	projectWidth, nameWidth := 0, 0
+func pickerItems(destinations []destination) []picker.Item {
+	items := make([]picker.Item, 0, len(destinations))
 	for _, d := range destinations {
-		projectWidth = max(projectWidth, len(d.project))
-		nameWidth = max(nameWidth, len(d.name))
+		if d.workspace == nil {
+			items = append(items, picker.Item{Section: "Repositories", Project: d.project})
+
+			continue
+		}
+
+		items = append(items, picker.Item{Section: "Workspaces", Project: d.project, Branch: d.workspace.Branch})
 	}
 
-	labels := make([]string, 0, len(destinations))
-	for _, d := range destinations {
-		labels = append(labels, fmt.Sprintf("%-*s  %-*s  %s", projectWidth, d.project, nameWidth, d.name, config.Tilde(d.dir, home)))
-	}
-
-	return labels
+	return items
 }

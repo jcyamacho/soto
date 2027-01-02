@@ -92,7 +92,8 @@ $ soto switch fix-login
 ```
 
 `dirty` means that the workspace has uncommitted changes. `soto switch` without
-a branch lets you choose from a list.
+a branch lets you choose from a list, which shows the state, the changes, and the
+last commits of each workspace.
 
 **4. Remove the workspace when you finish.**
 

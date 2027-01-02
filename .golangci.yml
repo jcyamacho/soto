@@ -74,12 +74,24 @@ linters:
           list-mode: strict
           allow:
             - $gostd
-            - "github.com/ktr0731/go-fuzzyfinder$"
             - "github.com/spf13/cobra$"
             - "golang.org/x/term$"
             - "github.com/jcyamacho/soto/internal/cli$"
             - "github.com/jcyamacho/soto/internal/config$"
+            - "github.com/jcyamacho/soto/internal/picker$"
             - "github.com/jcyamacho/soto/internal/workspace$"
+        picker:
+          files:
+            - "**/internal/picker/*.go"
+            - "**/internal/picker/**/*.go"
+          list-mode: strict
+          allow:
+            - $gostd
+            - "charm.land/bubbles/v2/textinput$"
+            - "charm.land/bubbletea/v2$"
+            - "github.com/charmbracelet/x/ansi$"
+            - "github.com/sahilm/fuzzy$"
+            - "github.com/jcyamacho/soto/internal/picker$"
     errcheck:
       check-type-assertions: true
     forbidigo:

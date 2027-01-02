@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -538,11 +539,35 @@ func (r Repo) RemoveWorktree(ctx context.Context, dir string, force bool) error 
 // IsDirty reports whether the worktree at Dir has uncommitted changes or
 // untracked files.
 func (r Repo) IsDirty(ctx context.Context) (bool, error) {
+	changes, err := r.Changes(ctx)
+
+	return len(changes) > 0, err
+}
+
+// Changes returns the uncommitted changes and the untracked files of the
+// worktree at Dir, as the lines of `git status --porcelain`.
+func (r Repo) Changes(ctx context.Context) ([]string, error) {
 	// The option overrides status.showUntrackedFiles, which can hide untracked
 	// files that a removal would delete.
-	out, err := r.read(ctx, "status", "--porcelain", "--untracked-files=normal")
+	return r.readLines(ctx, "status", "--porcelain", "--untracked-files=normal")
+}
 
-	return out != "", err
+// LastCommits returns at most count commits of the branch that is checked out in
+// Dir, the newest first. Each one is its short hash, a space, and its subject.
+func (r Repo) LastCommits(ctx context.Context, count int) ([]string, error) {
+	// The settings of the user can add signatures and colors to "git log", but
+	// not to rev-list. Without --ignore-missing, git refuses a branch that has no
+	// commit yet.
+	return r.readLines(ctx, "rev-list", "--ignore-missing", "--max-count="+strconv.Itoa(count), "--no-commit-header", "--format=%h %s", "HEAD", "--")
+}
+
+func (r Repo) readLines(ctx context.Context, args ...string) ([]string, error) {
+	out, err := r.read(ctx, args...)
+	if err != nil || out == "" {
+		return nil, err
+	}
+
+	return strings.Split(out, "\n"), nil
 }
 
 // HasSubmodules reports whether the worktree at Dir has initialized

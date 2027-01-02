@@ -213,11 +213,39 @@ not exist, and names the `create` command.
 
 Without `<branch>`, `switch` opens an interactive picker. The picker lists
 every workspace, and then the source repository of every repository project.
-With `-p`, the picker lists only the entries of that project. The user types
-to filter the list, presses Enter to change to the selected entry, or presses
-Escape to leave without a change. After Escape, soto prints nothing and exits
-with code 1. When Git cannot read a repository, soto writes the reason to
-standard error, and the picker lists the workspaces of the other projects.
+With `-p`, the picker lists only the entries of that project. When Git cannot
+read a repository, soto writes the reason to standard error, and the picker lists
+the workspaces of the other projects.
+
+Each row shows the project, the branch, and the state of the workspace, as
+[`soto list`](#soto-list) does. The row of a source repository shows the branch
+that is checked out, and a state only when it is `dirty` or `unreadable`. A panel
+next to the list describes the current entry:
+
+- The branch that is checked out, the number of uncommitted changes and untracked
+  files, and the directory
+- For each worktree, the first 5 changes in the format of
+  `git status --porcelain`, and the last 5 commits
+- For a member of a group, whether its worktree is missing or is on another branch
+
+When a name does not fit in its column, the picker replaces its middle with `…`.
+The panel then starts with the full name of the project.
+
+soto reads the entries after the picker opened, and a row shows `…` until Git
+answers. A terminal with fewer than about 65 columns shows the list without the
+panel.
+([0024](decisions/0024-show-each-workspace-in-a-picker-built-with-bubble-tea.md))
+
+| Key                          | Effect                                        |
+| ---------------------------- | --------------------------------------------- |
+| Text                         | Filters by project and workspace branch       |
+| Up, Down, Page Up, Page Down | Changes the current entry                     |
+| Enter                        | Changes to the directory of the current entry |
+| Escape, Ctrl+C, Ctrl+D       | Leaves without a change                       |
+
+While a filter is active, the first line shows how many entries match. The best
+match becomes the current entry. When the user leaves, soto prints nothing and
+exits with code 1.
 
 soto draws the picker on the terminal device. Standard output still contains
 only the destination path.

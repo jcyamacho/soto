@@ -80,7 +80,9 @@ stopped. They put a program in `PATH` that fails or waits, and then runs the
 real git. They also cover the environment that git gets, and a hook that
 fails.
 
-The picker is tested with a function that replaces the terminal. The drawing
+The tests in `internal/picker` send keys and results to the picker, and check the
+chosen entry and the text of the screen. The tests in `internal/cli` replace the
+picker with a function, and check the entries and their descriptions. The drawing
 on a real terminal has no automated test.
 
 The tests of color and of the progress line check the bytes that soto writes.
@@ -89,12 +91,15 @@ password prompt of SSH stays readable while the line is visible.
 
 ## Dependencies
 
-| Module                              | Used for                         |
-| ----------------------------------- | -------------------------------- |
-| `github.com/spf13/cobra`            | Commands, options, completions   |
-| `github.com/BurntSushi/toml`        | Reading and writing TOML files   |
-| `github.com/ktr0731/go-fuzzyfinder` | The picker of `soto switch`      |
-| `golang.org/x/term`                 | Detecting a terminal             |
+| Module                            | Used for                              |
+| --------------------------------- | ------------------------------------- |
+| `github.com/spf13/cobra`          | Commands, options, completions        |
+| `github.com/BurntSushi/toml`      | Reading and writing TOML files        |
+| `charm.land/bubbletea/v2`         | Keys and drawing of the picker        |
+| `charm.land/bubbles/v2`           | The filter field of the picker        |
+| `github.com/charmbracelet/x/ansi` | Width and style of text in the picker |
+| `github.com/sahilm/fuzzy`         | The filter of the picker              |
+| `golang.org/x/term`               | Detecting a terminal                  |
 
 `.golangci.yml` lists the packages that each package of soto can import. A new
 module therefore needs an entry there and in this table.

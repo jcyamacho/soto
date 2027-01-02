@@ -36,3 +36,4 @@ Each design decision has one record, in the MADR 4.0.0 format.
 21. [Let `remove` delete the current workspace when the shell can leave it](0021-let-remove-delete-the-current-workspace-when-the-shell-can-leave-it.md)
 22. [Publish the documentation as a website from this repository with VitePress](0022-publish-the-documentation-as-a-website-from-this-repository-with-vitepress.md)
 23. [Add color and progress only on a terminal](0023-add-color-and-progress-only-on-a-terminal.md)
+24. [Show each workspace in a picker built with Bubble Tea](0024-show-each-workspace-in-a-picker-built-with-bubble-tea.md)

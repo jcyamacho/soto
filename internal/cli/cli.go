@@ -14,15 +14,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jcyamacho/soto/internal/config"
+	"github.com/jcyamacho/soto/internal/picker"
 	"github.com/jcyamacho/soto/internal/workspace"
 )
 
 // version is set at build time with -ldflags "-X ...cli.version=1.2.3".
 var version = ""
-
-// ErrPickAborted is the error of a picker that the user left without a
-// selection.
-var ErrPickAborted = errors.New("no selection")
 
 // Env is everything that a run of soto takes from its surroundings.
 type Env struct {
@@ -41,11 +38,13 @@ type Env struct {
 	// Dir is the current directory.
 	Dir  string
 	Home string
-	// Pick shows the labels in an interactive list and returns the index of
-	// the selected one, or ErrPickAborted. It is nil when soto does not run in
-	// a terminal.
-	Pick func(ctx context.Context, labels []string) (int, error)
+	// Pick is nil when soto does not run in a terminal.
+	Pick PickFunc
 }
+
+// PickFunc lets the user choose one of the items and returns its index, or
+// picker.ErrAborted. picker.Run describes how it uses describe.
+type PickFunc func(ctx context.Context, items []picker.Item, describe picker.DescribeFunc) (int, error)
 
 // showsEscapes reports whether the terminal of the user supports ANSI escape
 // sequences.
@@ -53,6 +52,11 @@ func (e Env) showsEscapes() bool {
 	terminal := e.getenv("TERM")
 
 	return terminal != "" && terminal != "dumb"
+}
+
+// wantsColor reports whether the user wants color on the terminal.
+func (e Env) wantsColor() bool {
+	return e.showsEscapes() && e.getenv("NO_COLOR") == ""
 }
 
 func (e Env) getenv(name string) string {
@@ -116,7 +120,7 @@ type app struct {
 
 // Run runs one soto command and returns the exit code.
 func Run(ctx context.Context, env Env) int {
-	color := env.showsEscapes() && env.getenv("NO_COLOR") == ""
+	color := env.wantsColor()
 
 	a := &app{
 		env:        env,
@@ -137,7 +141,7 @@ func Run(ctx context.Context, env Env) int {
 		return 0
 	}
 
-	if _, reported := errors.AsType[reportedError](err); reported || errors.Is(err, ErrPickAborted) {
+	if _, reported := errors.AsType[reportedError](err); reported || errors.Is(err, picker.ErrAborted) {
 		return 1
 	}
 

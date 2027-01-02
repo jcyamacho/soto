@@ -13,6 +13,7 @@ and what Git reports. soto stores nothing else.
 main.go                  starts the command line and handles signals
 internal/
   cli/                   commands, options, output, exit codes, shell code
+  picker/                the interactive list of `soto switch`
   workspace/             project selection, layout, create, remove, list
   config/                config directory, settings files, registration
   git/                   one function for each git command that soto runs
@@ -87,6 +88,8 @@ need:
 - `Statuses` and `ProjectStatuses` read the condition of workspaces and of
   projects. They run at the same time for several items, because each item needs
   its own git processes.
+- `Inspect` and `InspectWorktree` read the state, the changes, and the last
+  commits that the picker of `soto switch` shows.
 - `PlanCreate` and `CreatePlan.Execute` implement `soto create`.
 - `PlanRemove`, `PlanRemoveMerged`, and `RemovePlan.Execute` implement
   `soto remove`. `PlanRemoveMerged` chooses the workspaces that `Statuses`
@@ -130,13 +133,28 @@ This package does not know the command line and formats no report:
   command of `soto exec`, and the editor. It holds their environment and
   streams.
 
+### `internal/picker`
+
+This package is the only one that uses [Bubble Tea](https://github.com/charmbracelet/bubbletea).
+It knows nothing about Git or workspaces: `picker.Run` receives the entries and a
+function that describes one of them.
+([0024](decisions/0024-show-each-workspace-in-a-picker-built-with-bubble-tea.md))
+
+`Run` describes several entries at the same time in the background, and sends each
+result to the picker as a message. When the picker closes, it cancels the
+descriptions that still run and waits until they end.
+
+The type `model` is the whole state of the picker. `Update` returns the next state
+for a key or a result, and `View` returns the screen for a state. Neither has
+other input or output, so the tests call them without a terminal.
+
 ### `internal/cli`
 
 This package defines the commands with the cobra library, reads options,
 prints tables, paths, and report lines, and maps errors to exit codes. It adds
 the option or the command that gets past a failed check to the error message.
 `hint.go` has all of this advice, and quotes the paths and branches in a command
-for the shell. The package also contains the shell functions and the picker.
+for the shell. The package also contains the shell functions.
 
 Each command has a struct with its options and two functions. The first one
 defines the command line and stores the options in the struct. The second one
@@ -216,6 +234,8 @@ soto runs these git commands:
 - Discard an interrupted worktree:
   `git worktree remove --force --force <dir>`
 - Detect changes: `git status --porcelain --untracked-files=normal`
+- Read the last commits:
+  `git rev-list --ignore-missing --max-count=<count> --no-commit-header --format=<format> HEAD --`
 - Find the repositories of submodules: `git rev-parse --git-path modules`
 - Remove a worktree:
   `git -c status.showUntrackedFiles=normal worktree remove [--force] <dir>`
@@ -321,7 +341,7 @@ Exit codes come from one place, `cli.Run`:
   checks of options and arguments return it, and a command function can return
   it too, for example `switch` without a branch and without a terminal.
 - A command whose report already names the failures wraps its error in a
-  `reportedError`, and a picker that the user left returns `ErrPickAborted`.
+  `reportedError`, and a picker that the user left returns `picker.ErrAborted`.
   `Run` then exits with code 1 without another message.
 - Any other error is printed with the prefix `soto:` and gives exit code 1.
   `Run` prints each error that `errors.Join` composed on its own line. An
@@ -346,9 +366,9 @@ frame of the animation therefore changes only the first cell of the line and
 then restores the position of the cursor. It never rewrites the line.
 ([0023](decisions/0023-add-color-and-progress-only-on-a-terminal.md))
 
-The picker of `soto switch` uses the go-fuzzyfinder library, which draws on
-`/dev/tty`. `cli.Main` provides the picker only when standard input is a
-terminal.
+`cli.Main` provides the picker of `soto switch` only when standard input is a
+terminal. The picker draws on `/dev/tty`. `describe` turns what
+`Inspect` or `InspectWorktree` returns into the state and the text of one entry.
 
 `soto --version` prints the version from the build information of Go. A
 release build can set it with

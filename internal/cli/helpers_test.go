@@ -60,7 +60,7 @@ type world struct {
 	// config is the config directory.
 	config string
 	env    map[string]string
-	pick   func(ctx context.Context, labels []string) (int, error)
+	pick   cli.PickFunc
 
 	stdoutIsTerminal bool
 	stderrIsTerminal bool
