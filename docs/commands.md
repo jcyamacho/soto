@@ -284,8 +284,8 @@ the scripts again and completes the removal.
 
 soto removes each worktree with `git worktree remove`, removes the links, and
 removes the workspace directory. soto also removes
-`<workspace-root>/<project>` when it becomes empty. soto never removes the
-workspace root.
+`<workspace-root>/<project>` when it becomes empty, but keeps it when it is a
+symbolic link. soto never removes the workspace root.
 
 If a repository fails in this step, soto continues with the others, reports
 the failure, and exits with code 1. The directory of a group workspace stays
@@ -477,9 +477,15 @@ The command receives no input. Its standard output goes to standard output of
 soto, so `soto exec` works in a pipe. Its standard error goes to standard
 error, together with the report lines.
 
-The command gets the environment of soto, except `SOTO_CD_FILE`, which belongs
-to the shell function, and `PWD`, which soto sets to the worktree. soto adds
-no `SOTO_*` variable, so any command works without knowing about soto. A
+The command gets the environment of soto, with these exceptions:
+
+- soto removes `SOTO_CD_FILE`, which belongs to the shell function.
+- soto removes the variables with which Git selects a repository, such as
+  `GIT_DIR` and `GIT_INDEX_FILE`. Git sets them for a hook, and they would make
+  a git command act on the repository of the hook.
+- soto sets `PWD` to the worktree.
+
+soto adds no `SOTO_*` variable, so any command works without knowing about soto. A
 program that needs the project or the workspace reads them from Git in its
 working directory.
 
@@ -544,7 +550,8 @@ template documents the `SOTO_*` variables and contains commented examples.
 The editor setting is one shell command. It can contain options, such as
 `code --wait`, and can start with variables, such as `NAME=value vim`.
 
-The editor gets the environment of soto, except `SOTO_CD_FILE`. When soto
+The editor gets the environment of soto, without `SOTO_CD_FILE` and without the
+variables with which Git selects a repository, such as `GIT_DIR`. When soto
 receives an interrupt or a termination signal, it sends `SIGTERM` to the
 editor and waits up to 5 seconds for it to end. After that time soto kills the
 editor.

@@ -28,6 +28,7 @@ func TestParseProjectRules(t *testing.T) {
 		{name: "unknown key", content: "path = \"~/code/api\"\ncolor = \"red\"", wantErr: `unknown key "color"`},
 		{name: "no members", content: `members = []`, wantErr: "at least one id"},
 		{name: "repository key in group", content: "members = [\"api\"]\nbase = \"main\"", wantErr: `key "base" is not allowed in a group project`},
+		{name: "empty workspace root", content: "path = \"~/code/api\"\nworkspace_root = \"\"", wantErr: "workspace_root"},
 		{name: "url in group", content: "members = [\"api\"]\nurl = \"x\"", wantErr: `key "url" is not allowed in a group project`},
 	}
 

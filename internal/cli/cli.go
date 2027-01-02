@@ -32,8 +32,8 @@ type Env struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	// Environ is the environment in the form of os.Environ. soto reads its own
-	// variables from it and passes it to every program that it starts. Only the
-	// programs themselves are found through the PATH of the process.
+	// variables from it and passes the rest to every program that it starts. Only
+	// the programs themselves are found through the PATH of the process.
 	Environ []string
 	// Dir is the current directory.
 	Dir  string
@@ -54,13 +54,30 @@ func (e Env) getenv(name string) string {
 	return ""
 }
 
-// programEnviron returns the environment without SOTO_CD_FILE, which belongs to
-// the shell function. A program that wrote to that file would change the
-// directory of the shell.
+// programEnviron returns the environment without the variables that belong only
+// to the caller of soto.
 func (e Env) programEnviron() []string {
 	return slices.DeleteFunc(slices.Clone(e.Environ), func(entry string) bool {
-		return strings.HasPrefix(entry, "SOTO_CD_FILE=")
+		name, _, _ := strings.Cut(entry, "=")
+
+		return belongsToCaller(name)
 	})
+}
+
+func belongsToCaller(name string) bool {
+	switch name {
+	// A program that wrote to this file would change the directory of the shell.
+	case "SOTO_CD_FILE":
+		return true
+	// Git sets these variables for a hook or an alias. They select a repository
+	// whatever the working directory is, and soto works in other repositories.
+	case "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
+		"GIT_PREFIX":
+		return true
+	}
+
+	return false
 }
 
 // usageError marks an invalid command line, which ends soto with exit code 2.

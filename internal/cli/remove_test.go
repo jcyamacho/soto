@@ -661,3 +661,39 @@ func TestRemoveRefusesFilesThatGroupSetupCreates(t *testing.T) {
 
 	w.ok(w.home, "remove", "-p", "checkout", "--force", "x")
 }
+
+func TestRemoveRecognizesCurrentWorkspaceWhenPathHasOtherCase(t *testing.T) {
+	w := newWorld(t)
+	w.group(w.repo("api"))
+	w.ok(w.home, "create", "-p", "checkout", "x")
+
+	current := filepath.Join(w.home, strings.ToUpper(filepath.Base(w.root)), "checkout", "checkout-x", "api")
+	if !exists(current) {
+		t.Skip("the file system distinguishes upper case from lower case")
+	}
+
+	res := w.fails(1, current, "remove", "x")
+	wantContains(t, res.stderr, "the current directory is inside the workspace "+w.workspace("checkout", "x"))
+	wantEqual(t, exists(w.workspace("checkout", "x")), true)
+}
+
+func TestRemoveKeepsLinkedDirectoryOfWorkspaces(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+	disk := filepath.Join(w.home, "disk")
+
+	for _, dir := range []string{disk, w.root} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(disk, w.workspaces("api")); err != nil {
+		t.Fatal(err)
+	}
+
+	w.ok(api, "create", "one")
+	w.ok(api, "create", "two")
+	w.ok(api, "remove", "one")
+
+	wantContains(t, w.ok(api, "list").stdout, w.workspace("api", "two"))
+}

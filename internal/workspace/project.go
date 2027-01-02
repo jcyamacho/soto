@@ -32,22 +32,26 @@ func (m Manager) SelectProject(ctx context.Context, projects config.Projects, id
 // an empty id. The project can be invalid, so that the command fails with the
 // reason.
 func workspaceOwner(projects config.Projects, dir string) string {
-	owner, deepest := "", ""
+	type candidate struct{ id, workspacesDir string }
+
+	var candidates []candidate
+	for _, p := range projects.Valid {
+		candidates = append(candidates, candidate{id: p.ID, workspacesDir: p.WorkspacesDir()})
+	}
+	for _, p := range projects.Invalid {
+		candidates = append(candidates, candidate{id: p.ID, workspacesDir: p.WorkspacesDir})
+	}
+
+	var owner candidate
 
 	// Workspace roots can be nested, so the deepest directory wins.
-	for _, p := range projects.Valid {
-		if root := p.WorkspacesDir(); contains(root, dir) && len(root) > len(deepest) {
-			owner, deepest = p.ID, root
+	for _, c := range candidates {
+		if contains(c.workspacesDir, dir) && (owner.id == "" || contains(owner.workspacesDir, c.workspacesDir)) {
+			owner = c
 		}
 	}
 
-	for _, p := range projects.Invalid {
-		if root := p.WorkspacesDir; contains(root, dir) && len(root) > len(deepest) {
-			owner, deepest = p.ID, root
-		}
-	}
-
-	return owner
+	return owner.id
 }
 
 // projectOfRepository returns the repository project whose repository contains
@@ -165,7 +169,7 @@ func repositoryProject(store *config.Store, id, path string) (config.Project, bo
 
 	repo, ok := p.Repository()
 
-	return p, ok && repo.Path == path
+	return p, ok && samePath(repo.Path, path)
 }
 
 // mainWorktree returns the main worktree of the repository that contains dir.

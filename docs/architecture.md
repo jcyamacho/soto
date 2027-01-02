@@ -148,8 +148,11 @@ value themselves, so they run commands inside the test process without changing
 global state.
 
 soto reads its own variables from `Env.Environ`, and gives the same environment
-without `SOTO_CD_FILE` to every program that it starts, git included. Only the
-search for the program itself uses the `PATH` of the process.
+to every program that it starts, git included. It removes the variables that
+belong only to the caller: `SOTO_CD_FILE`, and the variables with which Git
+selects a repository, such as `GIT_DIR` and `GIT_INDEX_FILE`. Git sets these for
+a hook, and they would make git ignore the directory in which soto runs it. Only
+the search for the program itself uses the `PATH` of the process.
 
 ## Check first, then act
 
@@ -303,7 +306,10 @@ These details prevent errors that are easy to make:
   commands that only read. Without it, a read can take a lock in the
   repository and collide with another git command that the user runs.
 - **Paths.** Git reports paths with resolved symbolic links. soto resolves
-  symbolic links on both sides before it compares two paths.
+  symbolic links on both sides before it compares two paths. The file system of
+  macOS usually ignores the case of letters, so two paths with different text can
+  name one directory. soto therefore asks the system whether both are the same
+  directory.
 
 ## Command line
 

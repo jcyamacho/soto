@@ -364,6 +364,10 @@ func parseProject(data []byte) (projectFile, error) {
 		return projectFile{}, fmt.Errorf("unknown key %q", unknown[0].String())
 	}
 
+	if meta.IsDefined("workspace_root") && file.WorkspaceRoot == "" {
+		return projectFile{}, errors.New("workspace_root must not be empty")
+	}
+
 	hasPath, hasMembers := meta.IsDefined("path"), meta.IsDefined("members")
 
 	switch {

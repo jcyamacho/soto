@@ -32,6 +32,9 @@ deleting a database. A group project has its own templates.
 The script gets the environment of soto, with these exceptions:
 
 - soto removes `SOTO_CD_FILE`, which belongs to the shell function.
+- soto removes the variables with which Git selects a repository, such as
+  `GIT_DIR` and `GIT_INDEX_FILE`. Git sets them for a hook, and they would make
+  a git command in the script act on the repository of the hook.
 - soto sets `PWD` to the working directory of the script.
 - soto adds these variables:
 

@@ -105,15 +105,49 @@ func canonical(path string) string {
 	return filepath.Join(canonical(parent), filepath.Base(path))
 }
 
+// samePath reports whether a and b name the same place, which does not have to
+// exist.
 func samePath(a, b string) bool {
-	return canonical(a) == canonical(b)
+	return sameCanonical(canonical(a), canonical(b))
+}
+
+// sameCanonical is samePath for two canonical paths. Paths with different text
+// can name the same directory, because the file system can ignore the case of
+// letters. Only the system can tell, so the text decides only for the last
+// elements that do not exist.
+func sameCanonical(a, b string) bool {
+	if a == b {
+		return true
+	}
+
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+
+	if errA == nil && errB == nil {
+		return os.SameFile(infoA, infoB)
+	}
+
+	if errA == nil || errB == nil || filepath.Base(a) != filepath.Base(b) {
+		return false
+	}
+
+	return sameCanonical(filepath.Dir(a), filepath.Dir(b))
 }
 
 // contains reports whether path is dir or is below dir.
 func contains(dir, path string) bool {
-	rel, err := filepath.Rel(canonical(dir), canonical(path))
+	dir, path = canonical(dir), canonical(path)
 
-	return err == nil && filepath.IsLocal(rel)
+	for !sameCanonical(dir, path) {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+
+		path = parent
+	}
+
+	return true
 }
 
 func isDir(path string) bool {
@@ -125,37 +159,37 @@ func isDir(path string) bool {
 // scanner reads the worktrees of each repository once.
 type scanner struct {
 	manager Manager
-	// worktrees maps a repository project id to its worktrees by canonical
-	// path.
-	worktrees map[string]map[string]git.Worktree
+	// worktrees maps a repository project id to its worktrees, which have
+	// canonical paths.
+	worktrees map[string][]git.Worktree
 }
 
 func (m Manager) newScanner() *scanner {
-	return &scanner{manager: m, worktrees: map[string]map[string]git.Worktree{}}
+	return &scanner{manager: m, worktrees: map[string][]git.Worktree{}}
 }
 
-func (s *scanner) repoWorktrees(ctx context.Context, repo config.Repository) (map[string]git.Worktree, error) {
+func (s *scanner) repoWorktrees(ctx context.Context, repo config.Repository) ([]git.Worktree, error) {
 	if cached, ok := s.worktrees[repo.ID]; ok {
 		return cached, nil
 	}
 
-	byPath := map[string]git.Worktree{}
+	var worktrees []git.Worktree
 
 	// A source repository that no longer exists has no worktrees.
 	if _, err := os.Stat(repo.Path); !errors.Is(err, fs.ErrNotExist) {
-		worktrees, err := s.manager.repo(repo.Path).Worktrees(ctx)
+		worktrees, err = s.manager.repo(repo.Path).Worktrees(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read the repository %s: %w", repo.Path, err)
 		}
 
-		for _, worktree := range worktrees {
-			byPath[canonical(worktree.Path)] = worktree
+		for i := range worktrees {
+			worktrees[i].Path = canonical(worktrees[i].Path)
 		}
 	}
 
-	s.worktrees[repo.ID] = byPath
+	s.worktrees[repo.ID] = worktrees
 
-	return byPath, nil
+	return worktrees, nil
 }
 
 func (s *scanner) members(ctx context.Context, p config.Project, dir string) ([]Member, error) {
@@ -168,7 +202,7 @@ func (s *scanner) members(ctx context.Context, p config.Project, dir string) ([]
 		}
 
 		place := memberDir(p, dir, repo)
-		worktree, listed := worktrees[canonical(place)]
+		worktree, listed := worktreeAt(worktrees, place)
 
 		members = append(members, Member{
 			Repo:     repo,
@@ -179,6 +213,18 @@ func (s *scanner) members(ctx context.Context, p config.Project, dir string) ([]
 	}
 
 	return members, nil
+}
+
+// worktreeAt returns the worktree at dir. The worktrees have canonical paths.
+func worktreeAt(worktrees []git.Worktree, dir string) (git.Worktree, bool) {
+	dir = canonical(dir)
+
+	i := slices.IndexFunc(worktrees, func(w git.Worktree) bool { return sameCanonical(w.Path, dir) })
+	if i < 0 {
+		return git.Worktree{}, false
+	}
+
+	return worktrees[i], true
 }
 
 func worktreeState(listed, onDisk bool) WorktreeState {

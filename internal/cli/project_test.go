@@ -135,3 +135,45 @@ func TestProjectSetupLetsInterruptedEditorCleanUp(t *testing.T) {
 	wantEqual(t, res.code, 1)
 	wantEqual(t, exists(filepath.Join(api, "stopped")), true)
 }
+
+func TestProjectPathCanHaveOtherCase(t *testing.T) {
+	w := newWorld(t)
+	w.repo("api")
+
+	path := filepath.Join(w.home, "CODE", "api")
+	if !exists(path) {
+		t.Skip("the file system distinguishes upper case from lower case")
+	}
+
+	w.setBase("api", path, "main")
+
+	w.ok(w.home, "create", "-p", "api", "x")
+	wantContains(t, w.ok(path, "list").stdout, w.workspace("api", "x"))
+}
+
+func TestDeepestWorkspaceRootSelectsProject(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+
+	outer := filepath.Join(w.home, "outer")
+	link := filepath.Join(w.home, strings.Repeat("long", 20))
+	if err := os.Mkdir(outer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outer, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for id, project := range map[string]struct{ path, root string }{
+		"api": {path: api, root: link},
+		"web": {path: web, root: filepath.Join(outer, "api")},
+	} {
+		content := fmt.Sprintf("path = %q\nworkspace_root = %q\n", project.path, project.root)
+		writeFile(t, filepath.Join(w.config, "projects", id, "project.toml"), content, 0o644)
+	}
+
+	w.ok(w.home, "create", "-p", "web", "x")
+
+	res := w.ok(filepath.Join(outer, "api", "web", "web-x"), "exec", "--", "true")
+	wantContains(t, res.stderr, "web  ok")
+}

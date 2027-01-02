@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"syscall"
 )
 
 // RemoveReporter receives what RemovePlan.Execute did, as soon as it is done.
@@ -51,9 +52,10 @@ func (p *RemovePlan) Execute(ctx context.Context, runner Runner, reporter Remove
 		failures = append(failures, p.removeWorkspace(ctx, runner, item, reporter))
 	}
 
-	// os.Remove deletes only an empty directory, so this removes the
-	// directory of the project when its last workspace is gone.
-	_ = os.Remove(p.project.WorkspacesDir())
+	// Rmdir deletes only an empty directory, so this removes the directory of the
+	// project when its last workspace is gone. Unlike os.Remove, it keeps a
+	// symbolic link, which can lead to a directory with other workspaces.
+	_ = syscall.Rmdir(p.project.WorkspacesDir())
 
 	return errors.Join(failures...)
 }

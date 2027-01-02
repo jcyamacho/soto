@@ -42,3 +42,25 @@ func TestProgramsGetTheEnvironmentOfTheRun(t *testing.T) {
 	w.ok(api, "create", "x")
 	wantContains(t, readFile(t, seen), w.home+"|unset|")
 }
+
+func TestIgnoresRepositoryThatCallerSelects(t *testing.T) {
+	w := newWorld(t)
+	api, web := w.repo("api"), w.repo("web")
+	w.ok(api, "project", "add")
+
+	// Git sets these variables for a hook in a linked worktree of web.
+	linked := filepath.Join(w.home, "linked")
+	git(t, web, "worktree", "add", "--quiet", "-b", "linked", linked)
+	gitDir := git(t, linked, "rev-parse", "--absolute-git-dir")
+	w.env["GIT_DIR"] = gitDir
+	w.env["GIT_INDEX_FILE"] = filepath.Join(gitDir, "index")
+
+	w.ok(api, "create", "x")
+
+	wantEqual(t, hasBranch(api, "x"), true)
+	wantEqual(t, hasBranch(web, "x"), false)
+	wantEqual(t, git(t, w.workspace("api", "x"), "status", "--porcelain"), "")
+
+	res := w.ok(api, "exec", "x", "--", "sh", "-c", `echo "${GIT_DIR-unset}|${GIT_INDEX_FILE-unset}"`)
+	wantEqual(t, res.stdout, "unset|unset\n")
+}
