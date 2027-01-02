@@ -8,8 +8,12 @@ import (
 	"path/filepath"
 )
 
-// CreateReporter receives what CreatePlan.Execute did, as soon as it is done.
+// CreateReporter receives what CreatePlan.Execute does, as soon as it is known.
 type CreateReporter interface {
+	// Creating reports that soto starts to add the worktree of one repository,
+	// which can take long in a large one. Execute calls done when that ended,
+	// before it reports anything else.
+	Creating(repoID string) (done func())
 	// Outdated reports that the result in one repository can be out of date,
 	// because soto could not reach the remote.
 	Outdated(repoID string, reason error)
@@ -72,8 +76,10 @@ func (p *CreatePlan) addWorktrees(ctx context.Context, reporter CreateReporter) 
 	var failures []error
 
 	for _, member := range p.members {
+		done := reporter.Creating(member.source.ID)
 		err := p.addWorktree(ctx, member)
 
+		done()
 		reporter.Created(CreateResult{
 			RepoID: member.source.ID,
 			Action: member.action,

@@ -109,7 +109,7 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 	// scripts. Standard output stays empty.
 	runner := a.runner(a.env.Stderr)
 
-	failed := plan.Execute(ctx, runner, newReport(a.stderr, p))
+	failed := plan.Execute(ctx, runner, a.newReport(p))
 
 	// A failure in one repository can still delete the worktree that contains the
 	// current directory.

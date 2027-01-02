@@ -113,7 +113,9 @@ This package does not know the command line and formats no report:
 - `Execute` and `Exec` report what happened in each repository as soon as it is
   known, and return an error that joins every failure. `create` reports to a
   `CreateReporter` and `remove` to a `RemoveReporter`. These interfaces have one
-  method for each kind of event, and `cli` implements them.
+  method for each kind of event, and `cli` implements them. `Creating` and
+  `Removing` announce slow work on one worktree, and return a function that
+  `Execute` calls when that work ended.
 - Every state and result is a typed constant, such as `State`, `WorktreeState`,
   `ProjectState`, `CreateAction`, and `BranchOutcome`. `cli` chooses the words
   for them.
@@ -336,11 +338,12 @@ whether it gets color. Code gives it a `span`, which is a text with a style, and
 `output` adds the escape sequences. It aligns columns by the text alone, so the
 styles do not change the layout.
 
-`showChecking` shows the progress line while a `Plan` method runs. Nothing else
-in soto writes to standard error during that time. Git and SSH can: they ask for
-a password on the terminal, and soto does not know when. Each frame of the
-animation therefore changes only the first cell of the line and then restores
-the position of the cursor. It never rewrites the line.
+`showProgress` shows the progress line while a `Plan` method runs, and while
+`Execute` adds or removes one worktree. Nothing else in soto writes to standard
+error during that time, and no script of the user runs. Git and SSH can write to
+the terminal: they ask for a password there, and soto does not know when. Each
+frame of the animation therefore changes only the first cell of the line and
+then restores the position of the cursor. It never rewrites the line.
 ([0023](decisions/0023-add-color-and-progress-only-on-a-terminal.md))
 
 The picker of `soto switch` uses the go-fuzzyfinder library, which draws on

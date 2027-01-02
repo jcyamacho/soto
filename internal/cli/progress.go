@@ -28,18 +28,25 @@ const (
 )
 
 // showChecking shows that soto checks the repositories of p, until the caller
-// calls done. Nothing else in soto can write to standard error before that.
+// calls done.
 func (a *app) showChecking(p config.Project) (done func()) {
-	if !a.progress {
-		return func() {}
-	}
-
 	ids := make([]string, 0, len(p.Repos))
 	for _, repo := range p.Repos {
 		ids = append(ids, repo.ID)
 	}
 
-	return startProgress(a.stderr, "Checking "+strings.Join(ids, ", "))
+	return a.showProgress("Checking " + strings.Join(ids, ", "))
+}
+
+// showProgress shows text as a temporary line, until the caller calls done.
+// Nothing else in soto can write to standard error before that. It shows
+// nothing when standard error does not support the line.
+func (a *app) showProgress(text string) (done func()) {
+	if !a.progress {
+		return func() {}
+	}
+
+	return startProgress(a.stderr, text)
 }
 
 // startProgress shows a temporary line with text on a terminal. The function

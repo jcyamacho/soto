@@ -80,7 +80,7 @@ func (a *app) create(ctx context.Context, opts createOptions) error {
 	// setup scripts goes to standard error.
 	runner := a.runner(a.env.Stderr)
 
-	if err := plan.Execute(ctx, runner, newReport(a.stderr, p)); err != nil {
+	if err := plan.Execute(ctx, runner, a.newReport(p)); err != nil {
 		return reportedError{err}
 	}
 

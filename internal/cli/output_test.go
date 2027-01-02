@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -108,4 +109,31 @@ func TestTerminalShowsProgressDuringAFetch(t *testing.T) {
 	w.env["TERM"] = "dumb"
 	res = w.ok(api, "create", "third")
 	wantEqual(t, strings.Contains(res.stderr, progress), false)
+}
+
+func TestTerminalShowsProgressForEachWorktree(t *testing.T) {
+	w := newWorld(t)
+	api := w.repo("api")
+
+	hooks := filepath.Join(api, ".git", "hooks")
+	writeFile(t, filepath.Join(hooks, "post-checkout"), "#!/bin/sh\nsleep 0.5\n", 0o755)
+
+	const erased = "\r" + escape + "K" + escape + "?25hapi  "
+
+	w.stderrIsTerminal = true
+	res := w.ok(api, "create", "x")
+	wantContains(t, res.stderr, "Creating api ")
+	wantContains(t, res.stderr, erased)
+
+	// Git runs this hook when it deletes the branch.
+	writeFile(t, filepath.Join(hooks, "reference-transaction"), "#!/bin/sh\nsleep 0.5\n", 0o755)
+	w.script("api", "teardown", "sleep 0.5; echo stopped")
+
+	res = w.ok(api, "remove", "x")
+	wantContains(t, res.stderr, erased)
+
+	// The script writes to the same terminal, so the line must wait for it.
+	beforeRemoval, _, shown := strings.Cut(res.stderr, "Removing api ")
+	wantEqual(t, shown, true)
+	wantContains(t, beforeRemoval, "stopped\n")
 }

@@ -34,12 +34,19 @@ soto adds color to standard output and to standard error, each one only when it
 is a terminal. Color adds no information: the words of the result and of the
 report are the same as in a pipe.
 
-When the check step of `create` or of `remove --merged` takes a moment, soto
-shows a temporary line on standard error, and erases it before the report:
+When one of these steps takes a moment, soto shows a temporary line on standard
+error, and erases it before it writes anything else:
+
+- The check step of `create` or of `remove --merged`: `Checking api, web`
+- Adding the worktree of one repository: `Creating api`
+- Removing the worktree of one repository: `Removing api`
 
 ```text
-⠹ Checking api, web
+⠹ Removing api
 ```
+
+soto does not show the line while a setup or teardown script runs, because the
+script can write to the same terminal.
 
 `NO_COLOR` with any value turns color off. When `TERM` is `dumb` or is not set,
 soto adds neither color nor the temporary line.

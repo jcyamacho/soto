@@ -14,6 +14,8 @@ import (
 type report struct {
 	out     output
 	idWidth int
+	// showProgress shows a temporary line with a text until done is called.
+	showProgress func(text string) (done func())
 }
 
 var (
@@ -21,13 +23,13 @@ var (
 	_ workspace.RemoveReporter = report{}
 )
 
-func newReport(out output, p config.Project) report {
+func (a *app) newReport(p config.Project) report {
 	width := 0
 	for _, repo := range p.Repos {
 		width = max(width, len(repo.ID))
 	}
 
-	return report{out: out, idWidth: width}
+	return report{out: a.stderr, idWidth: width, showProgress: a.showProgress}
 }
 
 // statusWidth is the width of the longest status of a command that succeeds.
@@ -47,6 +49,11 @@ func (r report) Outdated(repoID string, reason error) {
 	text = strings.ReplaceAll(text, "\n", "; ")
 
 	r.out.warnf("%s: %s; soto continues with what Git has locally, which can be out of date", repoID, text)
+}
+
+// Creating implements workspace.CreateReporter.
+func (r report) Creating(repoID string) (done func()) {
+	return r.showProgress("Creating " + repoID)
 }
 
 // Created implements workspace.CreateReporter.
@@ -91,6 +98,11 @@ func (r report) LinksFailed(err error) { r.out.errorf("%v", err) }
 // SetupFailed implements workspace.CreateReporter.
 func (r report) SetupFailed(projectID string, err error) {
 	r.line(projectID, span{"setup-failed", red}, withHint(err))
+}
+
+// Removing implements workspace.RemoveReporter.
+func (r report) Removing(repoID string) (done func()) {
+	return r.showProgress("Removing " + repoID)
 }
 
 // Removed implements workspace.RemoveReporter.

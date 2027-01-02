@@ -9,8 +9,12 @@ import (
 	"syscall"
 )
 
-// RemoveReporter receives what RemovePlan.Execute did, as soon as it is done.
+// RemoveReporter receives what RemovePlan.Execute does, as soon as it is known.
 type RemoveReporter interface {
+	// Removing reports that soto starts to remove the worktree of one
+	// repository, which can take long in a large one. Execute calls done when
+	// that ended, before it reports anything else.
+	Removing(repoID string) (done func())
 	// Outdated reports that soto may not know every merged branch of one
 	// repository, because it could not reach the remote.
 	Outdated(repoID string, reason error)
@@ -86,7 +90,10 @@ func (p *RemovePlan) removeWorkspace(ctx context.Context, runner Runner, item re
 			continue
 		}
 
+		done := reporter.Removing(member.Repo.ID)
 		outcome, err := p.removeMember(ctx, item.ws.Branch, member)
+
+		done()
 		reporter.Removed(RemoveResult{RepoID: member.Repo.ID, Branch: member.Branch, Outcome: outcome, Err: err})
 
 		if err != nil {
