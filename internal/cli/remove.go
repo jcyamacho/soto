@@ -109,7 +109,7 @@ func (a *app) remove(ctx context.Context, opts removeOptions) error {
 	// scripts. Standard output stays empty.
 	runner := a.runner(a.env.Stderr)
 
-	failed := plan.Execute(ctx, runner, newReport(a.env.Stderr, p))
+	failed := plan.Execute(ctx, runner, newReport(a.stderr, p))
 
 	// A failure in one repository can still delete the worktree that contains the
 	// current directory.
@@ -154,7 +154,10 @@ func (a *app) planRemove(ctx context.Context, p config.Project, opts removeOptio
 		return a.workspaces.PlanRemove(ctx, p, opts.branches, a.env.Dir, removal)
 	}
 
+	checked := a.showChecking(p)
 	plan, err := a.workspaces.PlanRemoveMerged(ctx, p, a.env.Dir, removal)
+
+	checked()
 
 	return plan, suggestByName(err)
 }

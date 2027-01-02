@@ -141,11 +141,11 @@ defines the command line and stores the options in the struct. The second one
 receives the struct and does the work, without access to cobra.
 
 `cli.Run` takes everything from its surroundings through one `cli.Env` value:
-the arguments, the streams, the environment, the current directory, the home
-directory, and the picker function. `cli.Main` builds that value from the
-process, and the linter forbids other code to read the process. Tests build the
-value themselves, so they run commands inside the test process without changing
-global state.
+the arguments, the streams and whether each one is a terminal, the environment,
+the current directory, the home directory, and the picker function. `cli.Main`
+builds that value from the process, and the linter forbids other code to read
+the process. Tests build the value themselves, so they run commands inside the
+test process without changing global state.
 
 soto reads its own variables from `Env.Environ`, and gives the same environment
 to every program that it starts, git included. It removes the variables that
@@ -330,6 +330,18 @@ The shell integration is plain text. `soto shell init` prints a function for
 the shell, followed by the completion script that cobra generates. The
 completion script calls the hidden `soto __complete` command, which runs the
 same project selection and workspace search as the other commands.
+
+An `output` is standard output or standard error together with the decision
+whether it gets color. Code gives it a `span`, which is a text with a style, and
+`output` adds the escape sequences. It aligns columns by the text alone, so the
+styles do not change the layout.
+
+`showChecking` shows the progress line while a `Plan` method runs. Nothing else
+in soto writes to standard error during that time. Git and SSH can: they ask for
+a password on the terminal, and soto does not know when. Each frame of the
+animation therefore changes only the first cell of the line and then restores
+the position of the cursor. It never rewrites the line.
+([0023](decisions/0023-add-color-and-progress-only-on-a-terminal.md))
 
 The picker of `soto switch` uses the go-fuzzyfinder library, which draws on
 `/dev/tty`. `cli.Main` provides the picker only when standard input is a

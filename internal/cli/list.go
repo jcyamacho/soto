@@ -46,35 +46,40 @@ func (a *app) list(ctx context.Context, opts listOptions) error {
 		return err
 	}
 
-	rows := [][]string{{"PROJECT", "BRANCH", "STATE", "PATH"}}
+	var rows [][]span
 	errs := []error{listErr}
 
 	for _, status := range statuses {
 		ws := status.Workspace
-		rows = append(rows, []string{ws.Project.ID, ws.Branch, workspaceStateText(status.State), ws.Dir})
+		rows = append(rows, []span{
+			{ws.Project.ID, plain},
+			{ws.Branch, bold},
+			workspaceState(status.State),
+			{ws.Dir, faint},
+		})
 		errs = append(errs, status.Err)
 	}
 
-	if err := writeTable(a.env.Stdout, rows); err != nil {
+	if err := a.stdout.writeTable([]string{"PROJECT", "BRANCH", "STATE", "PATH"}, rows); err != nil {
 		return err
 	}
 
 	return errors.Join(errs...)
 }
 
-func workspaceStateText(state workspace.State) string {
+func workspaceState(state workspace.State) span {
 	switch state {
 	case workspace.StateClean:
-		return "clean"
+		return span{"clean", green}
 	case workspace.StateMerged:
-		return "merged"
+		return span{"merged", magenta}
 	case workspace.StateDirty:
-		return "dirty"
+		return span{"dirty", yellow}
 	case workspace.StateIncomplete:
-		return "incomplete"
+		return span{"incomplete", red}
 	case workspace.StateUnreadable:
-		return "unreadable"
+		return span{"unreadable", red}
 	}
 
-	return "unknown"
+	return span{"unknown", plain}
 }

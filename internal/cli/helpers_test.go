@@ -61,6 +61,9 @@ type world struct {
 	config string
 	env    map[string]string
 	pick   func(ctx context.Context, labels []string) (int, error)
+
+	stdoutIsTerminal bool
+	stderrIsTerminal bool
 }
 
 // waitForTerm is a shell script that creates the file ready, waits, and
@@ -92,7 +95,7 @@ func newSerialWorld(t *testing.T) *world {
 		home:   home,
 		root:   filepath.Join(home, "soto"),
 		config: filepath.Join(home, ".config", "soto"),
-		env:    map[string]string{},
+		env:    map[string]string{"TERM": "xterm-256color"},
 	}
 }
 
@@ -113,7 +116,7 @@ func (w *world) runContext(ctx context.Context, dir string, args ...string) resu
 	environ := slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 
-		return strings.HasPrefix(name, "SOTO_") || slices.Contains([]string{"XDG_CONFIG_HOME", "VISUAL", "EDITOR"}, name)
+		return strings.HasPrefix(name, "SOTO_") || slices.Contains([]string{"XDG_CONFIG_HOME", "VISUAL", "EDITOR", "NO_COLOR", "TERM"}, name)
 	})
 
 	for key, value := range w.env {
@@ -121,14 +124,16 @@ func (w *world) runContext(ctx context.Context, dir string, args ...string) resu
 	}
 
 	code := cli.Run(ctx, cli.Env{
-		Args:    args,
-		Stdin:   strings.NewReader(""),
-		Stdout:  &stdout,
-		Stderr:  &stderr,
-		Environ: environ,
-		Dir:     dir,
-		Home:    w.home,
-		Pick:    w.pick,
+		Args:             args,
+		Stdin:            strings.NewReader(""),
+		Stdout:           &stdout,
+		Stderr:           &stderr,
+		StdoutIsTerminal: w.stdoutIsTerminal,
+		StderrIsTerminal: w.stderrIsTerminal,
+		Environ:          environ,
+		Dir:              dir,
+		Home:             w.home,
+		Pick:             w.pick,
 	})
 
 	return result{stdout: stdout.String(), stderr: stderr.String(), code: code}

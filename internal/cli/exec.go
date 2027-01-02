@@ -75,7 +75,7 @@ func (a *app) exec(ctx context.Context, opts execOptions) error {
 
 	runner := a.runner(a.env.Stdout)
 
-	if err := ws.Exec(ctx, runner, opts.command, newReport(a.env.Stderr, p).executed); err != nil {
+	if err := ws.Exec(ctx, runner, opts.command, newReport(a.stderr, p).executed); err != nil {
 		return reportedError{err}
 	}
 

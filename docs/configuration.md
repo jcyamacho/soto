@@ -147,6 +147,8 @@ path but can be absent from search results.
 | `SOTO_WORKSPACE_ROOT` | Overrides `workspace_root` of `config.toml`                  |
 | `SOTO_CD_FILE`        | File that receives the destination directory                 |
 | `VISUAL`, `EDITOR`    | Editor of `soto config` and `soto project setup`, `teardown` |
+| `NO_COLOR`            | Turns color off when it has a value                          |
+| `TERM`                | `dumb` turns off color and the progress line                 |
 
 The shell function sets `SOTO_CD_FILE`. See
 [Commands](commands.md#soto-shell-init). soto sets

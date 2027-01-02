@@ -83,6 +83,10 @@ fails.
 The picker is tested with a function that replaces the terminal. The drawing
 on a real terminal has no automated test.
 
+The tests of color and of the progress line check the bytes that soto writes.
+After a change to the progress line, also check on a real terminal that a
+password prompt of SSH stays readable while the line is visible.
+
 ## Dependencies
 
 | Module                              | Used for                         |

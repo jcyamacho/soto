@@ -82,7 +82,7 @@ func (a *app) pick(ctx context.Context, opts switchOptions) error {
 	}
 	if err != nil {
 		// The user can still change to a workspace of another project.
-		printError(a.env.Stderr, err)
+		printError(a.stderr, err)
 	}
 
 	destinations := listDestinations(workspaces, projects)

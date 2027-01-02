@@ -151,20 +151,25 @@ func (a *app) listProjects(ctx context.Context) error {
 		return err
 	}
 
-	rows := [][]string{{"PROJECT", "FORM", "SOURCE", "STATE"}}
+	var rows [][]span
 
 	for _, status := range statuses {
 		form, source := projectSource(status)
-		rows = append(rows, []string{status.ID, form, source, projectStateText(status.State)})
+		rows = append(rows, []span{
+			{status.ID, bold},
+			{form, plain},
+			{source, faint},
+			projectState(status.State),
+		})
 	}
 
-	if err := writeTable(a.env.Stdout, rows); err != nil {
+	if err := a.stdout.writeTable([]string{"PROJECT", "FORM", "SOURCE", "STATE"}, rows); err != nil {
 		return err
 	}
 
 	for _, status := range statuses {
 		if status.Err != nil {
-			logf(a.env.Stderr, "soto: %v", status.Err)
+			a.stderr.errorf("%v", status.Err)
 		}
 	}
 
@@ -189,19 +194,19 @@ func projectSource(status workspace.ProjectStatus) (form, source string) {
 	return "group", strings.Join(ids, ",")
 }
 
-func projectStateText(state workspace.ProjectState) string {
+func projectState(state workspace.ProjectState) span {
 	switch state {
 	case workspace.ProjectOK:
-		return "ok"
+		return span{"ok", green}
 	case workspace.ProjectMissing:
-		return "missing"
+		return span{"missing", yellow}
 	case workspace.ProjectUnusable:
-		return "unusable"
+		return span{"unusable", red}
 	case workspace.ProjectInvalid:
-		return "invalid"
+		return span{"invalid", red}
 	}
 
-	return "unknown"
+	return span{"unknown", plain}
 }
 
 type projectScriptOptions struct {

@@ -63,11 +63,15 @@ func (a *app) create(ctx context.Context, opts createOptions) error {
 		return err
 	}
 
+	checked := a.showChecking(p)
 	plan, err := a.workspaces.PlanCreate(ctx, p, opts.branch, workspace.CreateOptions{
 		Base:    opts.base,
 		NoFetch: opts.noFetch,
 		Setup:   opts.setupPolicy(),
 	})
+
+	checked()
+
 	if err != nil {
 		return err
 	}
@@ -76,7 +80,7 @@ func (a *app) create(ctx context.Context, opts createOptions) error {
 	// setup scripts goes to standard error.
 	runner := a.runner(a.env.Stderr)
 
-	if err := plan.Execute(ctx, runner, newReport(a.env.Stderr, p)); err != nil {
+	if err := plan.Execute(ctx, runner, newReport(a.stderr, p)); err != nil {
 		return reportedError{err}
 	}
 

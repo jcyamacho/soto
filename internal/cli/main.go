@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"os"
+
+	"golang.org/x/term"
 )
 
 // Main runs soto with the surroundings of the process and returns the exit
@@ -23,14 +25,16 @@ func Main(ctx context.Context) int {
 	}
 
 	env := Env{
-		Args:    os.Args[1:],
-		Stdin:   os.Stdin,
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
-		Environ: os.Environ(),
-		Dir:     dir,
-		Home:    home,
-		Pick:    terminalPicker(os.Stdin),
+		Args:             os.Args[1:],
+		Stdin:            os.Stdin,
+		Stdout:           os.Stdout,
+		Stderr:           os.Stderr,
+		StdoutIsTerminal: term.IsTerminal(int(os.Stdout.Fd())),
+		StderrIsTerminal: term.IsTerminal(int(os.Stderr.Fd())),
+		Environ:          os.Environ(),
+		Dir:              dir,
+		Home:             home,
+		Pick:             terminalPicker(os.Stdin),
 	}
 
 	return Run(ctx, env)

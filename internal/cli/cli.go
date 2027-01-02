@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -31,6 +30,10 @@ type Env struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// StdoutIsTerminal and StderrIsTerminal report whether a person reads the
+	// stream on a terminal.
+	StdoutIsTerminal bool
+	StderrIsTerminal bool
 	// Environ is the environment in the form of os.Environ. soto reads its own
 	// variables from it and passes the rest to every program that it starts. Only
 	// the programs themselves are found through the PATH of the process.
@@ -42,6 +45,14 @@ type Env struct {
 	// the selected one, or ErrPickAborted. It is nil when soto does not run in
 	// a terminal.
 	Pick func(ctx context.Context, labels []string) (int, error)
+}
+
+// showsEscapes reports whether the terminal of the user supports ANSI escape
+// sequences.
+func (e Env) showsEscapes() bool {
+	terminal := e.getenv("TERM")
+
+	return terminal != "" && terminal != "dumb"
 }
 
 func (e Env) getenv(name string) string {
@@ -95,14 +106,23 @@ type reportedError struct{ error }
 // the command line of a command: it stores the options in a struct and passes
 // them to the method that does the work.
 type app struct {
-	env        Env
+	env    Env
+	stdout output
+	stderr output
+	// progress is true when soto can show a temporary line on standard error.
+	progress   bool
 	workspaces workspace.Manager
 }
 
 // Run runs one soto command and returns the exit code.
 func Run(ctx context.Context, env Env) int {
+	color := env.showsEscapes() && env.getenv("NO_COLOR") == ""
+
 	a := &app{
 		env:        env,
+		stdout:     output{w: env.Stdout, color: color && env.StdoutIsTerminal},
+		stderr:     output{w: env.Stderr, color: color && env.StderrIsTerminal},
+		progress:   env.showsEscapes() && env.StderrIsTerminal,
 		workspaces: workspace.Manager{Home: env.Home, Environ: env.programEnviron()},
 	}
 
@@ -122,12 +142,12 @@ func Run(ctx context.Context, env Env) int {
 	}
 
 	if _, isUsage := errors.AsType[usageError](err); isUsage {
-		logf(env.Stderr, "soto: %v\nRun 'soto --help' for usage.", err)
+		a.stderr.errorf("%v\nRun 'soto --help' for usage.", err)
 
 		return 2
 	}
 
-	printError(env.Stderr, err)
+	printError(a.stderr, err)
 
 	return 1
 }
@@ -280,23 +300,4 @@ func (a *app) changeDir(dir string) error {
 	}
 
 	return os.WriteFile(a.env.getenv("SOTO_CD_FILE"), []byte(dir+"\n"), 0o600)
-}
-
-// logf writes one message to standard error. It ignores the write error,
-// because a failed write to standard error leaves no place to report it.
-func logf(w io.Writer, format string, args ...any) {
-	_, _ = fmt.Fprintf(w, format+"\n", args...)
-}
-
-// writeTable prints rows as aligned columns. The first row is the header.
-func writeTable(w io.Writer, rows [][]string) error {
-	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-
-	for _, row := range rows {
-		if _, err := fmt.Fprintln(table, strings.Join(row, "\t")); err != nil {
-			return err
-		}
-	}
-
-	return table.Flush()
 }
